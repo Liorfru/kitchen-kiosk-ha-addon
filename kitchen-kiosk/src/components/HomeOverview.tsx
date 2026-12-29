@@ -410,15 +410,40 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
 
           {notes.length > 0 && (
             <div className="pt-2 border-t border-kiosk-border/70 space-y-2">
-              {notes.slice(0, 2).map((n) => (
-                <div
-                  key={n.id}
-                  className="flex items-start gap-2 bg-amber-500/10 border border-amber-500/25 rounded-xl px-3 py-2 text-xs text-amber-100"
-                >
-                  <StickyNote className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
-                  <span className="line-clamp-2">{n.text}</span>
-                </div>
-              ))}
+              {notes.slice(0, 4).map((n) => {
+                const styleMap: Record<
+                  FamilyNote['color'],
+                  { card: string; icon: string }
+                > = {
+                  amber: {
+                    card: 'bg-amber-500/15 border-amber-500/40 text-amber-100',
+                    icon: 'text-amber-400'
+                  },
+                  teal: {
+                    card: 'bg-teal-500/15 border-teal-500/40 text-teal-100',
+                    icon: 'text-teal-400'
+                  },
+                  rose: {
+                    card: 'bg-rose-500/15 border-rose-500/40 text-rose-100',
+                    icon: 'text-rose-400'
+                  },
+                  indigo: {
+                    card: 'bg-indigo-500/15 border-indigo-500/40 text-indigo-100',
+                    icon: 'text-indigo-400'
+                  }
+                };
+                const palette = styleMap[n.color] || styleMap.amber;
+                return (
+                  <div
+                    key={n.id}
+                    onClick={() => onNavigate('calendar')}
+                    className={`flex items-start gap-2 border rounded-xl px-3 py-2 text-xs cursor-pointer ${palette.card}`}
+                  >
+                    <StickyNote className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${palette.icon}`} />
+                    <span className="line-clamp-2">{n.text}</span>
+                  </div>
+                );
+              })}
             </div>
           )}
 
