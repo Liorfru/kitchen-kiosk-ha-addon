@@ -6,14 +6,12 @@ import { api } from '../lib/api';
 interface CalendarNotesViewProps {
   notes: FamilyNote[];
   localEvents: LocalCalendarEvent[];
-  haEvents: any[];
   onRefresh: () => void;
 }
 
 export const CalendarNotesView: React.FC<CalendarNotesViewProps> = ({
   notes,
   localEvents,
-  haEvents,
   onRefresh
 }) => {
   const [noteText, setNoteText] = useState('');
@@ -55,24 +53,15 @@ export const CalendarNotesView: React.FC<CalendarNotesViewProps> = ({
     onRefresh();
   };
 
-  const mergedEvents = [
-    ...localEvents.map((e) => ({
+  const mergedEvents = localEvents
+    .map((e) => ({
       id: e.id,
       title: e.title,
       date: e.date,
       time: e.startTime,
-      calendar: e.calendar,
-      source: 'local' as const
-    })),
-    ...haEvents.map((e) => ({
-      id: e.id,
-      title: e.title,
-      date: String(e.start || '').slice(0, 10),
-      time: String(e.start || '').includes('T') ? String(e.start).slice(11, 16) : 'כל היום',
-      calendar: e.calendar || 'Home Assistant',
-      source: 'ha' as const
+      calendar: e.calendar
     }))
-  ].sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+    .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
 
   const noteColors: Record<FamilyNote['color'], string> = {
     amber: 'bg-amber-500/15 border-amber-500/40 text-amber-100',
@@ -91,9 +80,7 @@ export const CalendarNotesView: React.FC<CalendarNotesViewProps> = ({
               <Calendar className="w-6 h-6 text-indigo-400" />
               <span>יומן משפחתי · Family Calendar</span>
             </h1>
-            <span className="text-xs text-slate-400">
-              {haEvents.length > 0 ? 'מסונכרן עם Home Assistant + מקומי' : 'אירועים קרובים'}
-            </span>
+            <span className="text-xs text-slate-400">יומן מקומי (ללא סנכרון HA)</span>
           </div>
 
           <form onSubmit={handleAddEvent} className="flex flex-wrap gap-2">
@@ -146,14 +133,12 @@ export const CalendarNotesView: React.FC<CalendarNotesViewProps> = ({
                     </div>
                   </div>
 
-                  {ev.source === 'local' && (
-                    <button
-                      onClick={() => handleDeleteEvent(ev.id)}
-                      className="p-2.5 rounded-xl bg-kiosk-surface hover:bg-rose-500/20 text-slate-400 hover:text-rose-300"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  )}
+                  <button
+                    onClick={() => handleDeleteEvent(ev.id)}
+                    className="p-2.5 rounded-xl bg-kiosk-surface hover:bg-rose-500/20 text-slate-400 hover:text-rose-300"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
                 </div>
               ))
             )}

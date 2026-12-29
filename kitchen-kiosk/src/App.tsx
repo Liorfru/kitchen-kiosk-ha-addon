@@ -41,7 +41,6 @@ export default function App() {
   // Smart Home state
   const [haMode, setHaMode] = useState('demo');
   const [haEntities, setHaEntities] = useState<HaEntity[]>([]);
-  const [haEvents, setHaEvents] = useState<any[]>([]);
 
   // Weather, Recipes, Family
   const [weather, setWeather] = useState<WeatherData | null>(null);
@@ -67,17 +66,6 @@ export default function App() {
       setHaEntities(data.states || []);
     } catch {
       // Keep last known states
-    }
-  }, []);
-
-  const loadHaCalendars = useCallback(async () => {
-    try {
-      const start = new Date().toISOString();
-      const end = new Date(Date.now() + 7 * 86400_000).toISOString();
-      const res = await api.getHaCalendars(start, end);
-      setHaEvents(res.events || []);
-    } catch {
-      setHaEvents([]);
     }
   }, []);
 
@@ -113,11 +101,10 @@ export default function App() {
   useEffect(() => {
     api.getSettings().then(setSettings).catch(() => {});
     loadHaStates();
-    loadHaCalendars();
     loadRecipes();
     loadWeather();
     loadFamily();
-  }, [loadHaStates, loadHaCalendars, loadRecipes, loadWeather, loadFamily]);
+  }, [loadHaStates, loadRecipes, loadWeather, loadFamily]);
 
   // Live SSE updates (instant refresh when wife sends an Instagram Reel from her phone!)
   useEffect(() => {
@@ -291,7 +278,7 @@ export default function App() {
     { id: 'settings', label: 'הגדרות', icon: Settings }
   ];
 
-  const nextEventTitle = localEvents[0]?.title || haEvents[0]?.title;
+  const nextEventTitle = localEvents[0]?.title;
 
   return (
     <div className="h-screen w-screen flex bg-kiosk-bg text-slate-100 overflow-hidden">
@@ -409,7 +396,6 @@ export default function App() {
               shoppingGroupCode={shopping.groupCode}
               notes={notes}
               events={localEvents}
-              haEvents={haEvents}
               onNavigate={setActiveTab}
               onStartQuickTimer={addTimer}
             />
@@ -473,11 +459,7 @@ export default function App() {
             <CalendarNotesView
               notes={notes}
               localEvents={localEvents}
-              haEvents={haEvents}
-              onRefresh={() => {
-                loadFamily();
-                loadHaCalendars();
-              }}
+              onRefresh={loadFamily}
             />
           )}
 
@@ -491,7 +473,6 @@ export default function App() {
               onSaved={(next) => {
                 setSettings(next);
                 loadHaStates();
-                loadHaCalendars();
                 loadWeather();
               }}
             />

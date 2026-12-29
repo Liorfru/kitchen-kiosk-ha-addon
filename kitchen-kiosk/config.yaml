@@ -1,6 +1,6 @@
 name: Kitchen Kiosk Dashboard
 description: Touch-first Samsung Tab A7 kiosk dashboard for Home Assistant, Instagram Reels recipes, and real-time Hebrew shopping list sync
-version: "1.0.4"
+version: "1.0.5"
 slug: kitchen_kiosk
 url: https://github.com/Liorfru/kitchen-kiosk-ha-addon
 arch:

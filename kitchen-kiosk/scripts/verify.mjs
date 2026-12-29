@@ -4,6 +4,33 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { parseInstagramUrl, parseRecipeText } from '../server/recipeParser.js';
+import { isSensitiveFinancialEntity } from '../server/haClient.js';
+
+// 0. Verify wallet / bank / monetary balance sensors are strictly blocked from kiosk
+assert.equal(
+  isSensitiveFinancialEntity({
+    entity_id: 'sensor.ilbank_balance',
+    state: '12345',
+    attributes: { friendly_name: 'יתרת חשבון', unit_of_measurement: '₪' }
+  }),
+  true
+);
+assert.equal(
+  isSensitiveFinancialEntity({
+    entity_id: 'sensor.my_wallet',
+    state: '500',
+    attributes: { device_class: 'monetary' }
+  }),
+  true
+);
+assert.equal(
+  isSensitiveFinancialEntity({
+    entity_id: 'sensor.kitchen_temperature',
+    state: '23.4',
+    attributes: { friendly_name: 'טמפ׳ מטבח', unit_of_measurement: '°C' }
+  }),
+  false
+);
 
 // 1. Test Instagram Reel URL parser on user's actual example link
 const ig = parseInstagramUrl(

@@ -270,27 +270,67 @@ export async function testHaConnection(url, token) {
   };
 }
 
+const MONETARY_UNITS = new Set([
+  '₪',
+  'ils',
+  'nis',
+  'usd',
+  '$',
+  'eur',
+  '€',
+  'gbp',
+  '£',
+  'btc',
+  'eth',
+  'usdt',
+  'usdc'
+]);
+
+const FINANCIAL_PATTERN =
+  /wallet|balance|ilbank|bank|credit.?card|debit|checking|savings|net.?worth|salary|paybox|crypto|portfolio|יתרה|יתרת|בנק|ארנק|אשראי|עו"ש|עו״ש|חשבון בנק|משכורת/i;
+
+/**
+ * Excludes sensitive financial / bank / wallet balance entities from ever appearing on the kitchen kiosk.
+ */
+export function isSensitiveFinancialEntity(entity) {
+  if (!entity || !entity.entity_id) return false;
+  const attrs = entity.attributes || {};
+  if (String(attrs.device_class || '').toLowerCase() === 'monetary') return true;
+  const unit = String(attrs.unit_of_measurement || '').trim().toLowerCase();
+  if (unit && MONETARY_UNITS.has(unit)) return true;
+  if (FINANCIAL_PATTERN.test(String(entity.entity_id))) return true;
+  if (FINANCIAL_PATTERN.test(String(attrs.friendly_name || ''))) return true;
+  return false;
+}
+
+function sanitizeHaStates(states) {
+  if (!Array.isArray(states)) return [];
+  return states.filter(
+    (e) => !isSensitiveFinancialEntity(e) && !String(e?.entity_id || '').startsWith('calendar.')
+  );
+}
+
 export async function getHaStates(haConfig) {
   const conn = resolveHaConnection(haConfig);
   if (conn.mode === 'demo') {
-    return { mode: 'demo', states: demoStates };
+    return { mode: 'demo', states: sanitizeHaStates(demoStates) };
   }
   const states = await haFetch(conn, '/api/states');
-  return { mode: conn.mode, states };
+  return { mode: conn.mode, states: sanitizeHaStates(states) };
 }
 
 export async function callHaService(haConfig, domain, service, payload = {}) {
   const conn = resolveHaConnection(haConfig);
   if (conn.mode === 'demo') {
     applyDemoService(domain, service, payload);
-    return { mode: 'demo', states: demoStates };
+    return { mode: 'demo', states: sanitizeHaStates(demoStates) };
   }
   await haFetch(conn, `/api/services/${encodeURIComponent(domain)}/${encodeURIComponent(service)}`, {
     method: 'POST',
     body: JSON.stringify(payload)
   });
   const states = await haFetch(conn, '/api/states');
-  return { mode: conn.mode, states };
+  return { mode: conn.mode, states: sanitizeHaStates(states) };
 }
 
 export async function getHaCalendarEvents(haConfig, startIso, endIso) {

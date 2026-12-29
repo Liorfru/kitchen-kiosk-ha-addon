@@ -43,7 +43,6 @@ interface HomeOverviewProps {
   shoppingGroupCode: string;
   notes: FamilyNote[];
   events: LocalCalendarEvent[];
-  haEvents: any[];
   onNavigate: (tab: NavTab) => void;
   onStartQuickTimer: (label: string, seconds: number) => void;
 }
@@ -64,7 +63,6 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
   shoppingGroupCode,
   notes,
   events,
-  haEvents,
   onNavigate,
   onStartQuickTimer
 }) => {
@@ -123,22 +121,14 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
   const activeShopping = shoppingItems.filter((i) => i.status === 'ACTIVE');
   const todayStr = new Date().toISOString().slice(0, 10);
 
-  const combinedEvents = [
-    ...events.map((e) => ({
+  const combinedEvents = events
+    .map((e) => ({
       id: e.id,
       title: e.title,
       date: e.date,
       time: e.startTime,
       calendar: e.calendar
-    })),
-    ...haEvents.map((e) => ({
-      id: e.id,
-      title: e.title,
-      date: String(e.start || '').slice(0, 10),
-      time: String(e.start || '').includes('T') ? String(e.start).slice(11, 16) : 'כל היום',
-      calendar: e.calendar || 'HA'
     }))
-  ]
     .filter((e) => e.date >= todayStr)
     .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`))
     .slice(0, 4);
