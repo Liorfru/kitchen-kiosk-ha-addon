@@ -97,11 +97,19 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
   const customSensors = chosenEntities.filter(
     (e) => e.entity_id.startsWith('sensor.') || e.entity_id.startsWith('binary_sensor.')
   );
+  const USEFUL_SENSOR_CLASSES = new Set(['temperature', 'humidity', 'door', 'window', 'lock']);
   const sensors = hasCustomSelection
     ? customSensors
     : haEntities
-        .filter((e) => e.entity_id.startsWith('sensor.') || e.entity_id.startsWith('binary_sensor.'))
-        .slice(0, 4);
+        .filter((e) => {
+          if (!e.entity_id.startsWith('sensor.') && !e.entity_id.startsWith('binary_sensor.')) {
+            return false;
+          }
+          if (e.state === 'unknown' || e.state === 'unavailable') return false;
+          const dc = String(e.attributes?.device_class || '').toLowerCase();
+          return USEFUL_SENSOR_CLASSES.has(dc);
+        })
+        .slice(0, 3);
 
   const handleTilePress = (entity: HaEntity) => {
     const domain = entity.entity_id.split('.')[0];

@@ -1,0 +1,9 @@
+{
+  "name": "Kitchen Kiosk Dashboard",
+  "short_name": "Kitchen Kiosk",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0c1017",
+  "theme_color": "#0c1017"
+}

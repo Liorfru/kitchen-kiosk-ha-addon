@@ -5,6 +5,8 @@ import {
   ChefHat,
   Home,
   LayoutDashboard,
+  Maximize2,
+  Minimize2,
   Moon,
   Settings,
   ShoppingCart,
@@ -52,9 +54,24 @@ export default function App() {
   // Kitchen Multi-Timers
   const [timers, setTimers] = useState<KitchenTimer[]>([]);
 
-  // Screensaver / Dim Mode
+  // Screensaver / Dim Mode & Fullscreen
   const [screensaverActive, setScreensaverActive] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const lastInteractionRef = useRef<number>(Date.now());
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const toggleFullscreen = () => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  };
 
   // Shopping list (synced with Liorfru/shopping-list-android Firestore schema)
   const shopping = useShoppingList(settings?.firebase);
@@ -342,7 +359,7 @@ export default function App() {
             )}
           </div>
 
-          {/* Persistent Live Cooking Timers Bar */}
+          {/* Persistent Live Cooking Timers Bar + Fullscreen Button */}
           <div className="flex items-center gap-2 overflow-x-auto">
             {timers.slice(0, 3).map((t) => (
               <button
@@ -363,6 +380,13 @@ export default function App() {
                 <span>{t.finished ? 'DONE!' : formatCountdown(t.remainingSeconds)}</span>
               </button>
             ))}
+            <button
+              onClick={toggleFullscreen}
+              className="p-2 rounded-xl bg-kiosk-card hover:bg-kiosk-cardHover border border-kiosk-border text-slate-300 shrink-0"
+              title={isFullscreen ? 'צא ממסך מלא' : 'מסך מלא'}
+            >
+              {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+            </button>
           </div>
         </header>
 
