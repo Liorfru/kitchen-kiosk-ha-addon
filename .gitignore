@@ -1,0 +1,7 @@
+node_modules/
+kitchen-kiosk/node_modules/
+kitchen-kiosk/dist/
+kitchen-kiosk/data/
+data/
+.env
+*.log

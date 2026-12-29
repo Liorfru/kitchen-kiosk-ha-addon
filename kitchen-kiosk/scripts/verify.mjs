@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { parseInstagramUrl, parseRecipeText } from '../server/recipeParser.js';
+
+// 1. Test Instagram Reel URL parser on user's actual example link
+const ig = parseInstagramUrl(
+  'https://www.instagram.com/reel/DhSyjWFo3aS/?bqrl=MXZxMzA2c2k2ODg1Yw%3D%3D'
+);
+assert.ok(ig, 'Should recognize Instagram Reel URL');
+assert.equal(ig.shortcode, 'DhSyjWFo3aS');
+assert.equal(ig.embedUrl, 'https://www.instagram.com/reel/DhSyjWFo3aS/embed/captioned/');
+
+// 2. Test Hebrew Instagram caption parsing
+const sampleCaption = `פסטה לימון ושום מושלמת 🍋
+מצרכים:
+• 400 גרם פסטה
+• 3 כפות שמן זית
+• 4 שיני שום
+אופן ההכנה:
+1. מבשלים את הפסטה 10 דקות במים רותחים.
+2. מטגנים שום בשמן זית 2 דקות ומערבבים עם מיץ לימון.
+#מתכון #פסטה #אינסטגרם`;
+
+const parsed = parseRecipeText(sampleCaption);
+assert.equal(parsed.title, 'פסטה לימון ושום מושלמת 🍋');
+assert.equal(parsed.ingredients.length, 3);
+assert.equal(parsed.steps.length, 2);
+assert.equal(parsed.cookMinutes, 10);
+
+// 3. Test built index.html uses relative `./assets/` paths for Home Assistant Ingress
+const builtIndex = fs.readFileSync(path.resolve('dist/index.html'), 'utf8');
+assert.ok(
+  builtIndex.includes('./assets/'),
+  'Built index.html must use relative ./assets/ paths for HA Ingress compatibility'
+);
+
+// 4. Test HA Add-on options.json loading + Supervisor detection
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-verify-'));
+const optionsPath = path.join(tmpDir, 'options.json');
+fs.writeFileSync(
+  optionsPath,
+  JSON.stringify({
+    shopping_group_code: 'SHOP-9999',
+    firebase_project_id: 'shopping-list-app-352d0',
+    weather_city: 'Haifa',
+    weather_lat: 32.794,
+    weather_lon: 34.9896,
+    screensaver_idle_minutes: 8
+  })
+);
+
+const PORT = 3099;
+const proc = spawn('node', ['server/index.js'], {
+  env: {
+    ...process.env,
+    PORT: String(PORT),
+    DATA_DIR: tmpDir,
+    HA_OPTIONS_PATH: optionsPath,
+    SUPERVISOR_TOKEN: 'test-supervisor-token'
+  },
+  stdio: ['ignore', 'pipe', 'pipe']
+});
+
+async function waitForServer() {
+  for (let i = 0; i < 30; i++) {
+    try {
+      const r = await fetch(`http://127.0.0.1:${PORT}/api/health`);
+      if (r.ok) return;
+    } catch {
+      // retry
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error('Server did not start in time');
+}
+
+try {
+  await waitForServer();
+
+  // Check HA Add-on detection
+  const health = await (await fetch(`http://127.0.0.1:${PORT}/api/health`)).json();
+  assert.equal(health.isAddon, true, 'Should detect SUPERVISOR_TOKEN add-on mode');
+  assert.ok(health.directUrl.includes(`:${PORT}`));
+
+  // Check HA options.json merged cleanly into settings
+  const settings = await (await fetch(`http://127.0.0.1:${PORT}/api/settings`)).json();
+  assert.equal(settings.firebase.groupCode, 'SHOP-9999');
+  assert.equal(settings.firebase.projectId, 'shopping-list-app-352d0');
+  assert.equal(settings.weather.city, 'Haifa');
+  assert.equal(settings.screensaver.idleMinutes, 8);
+  assert.equal(settings.ha.useDemo, false, 'Addon mode should default to live Supervisor HA');
+
+  // Check SPA & phone /quick-add
+  const homeResp = await fetch(`http://127.0.0.1:${PORT}/`);
+  assert.equal(homeResp.status, 200);
+  const qaResp = await fetch(`http://127.0.0.1:${PORT}/quick-add`);
+  assert.equal(qaResp.status, 200);
+
+  // Check QR endpoint under Ingress headers points to direct port 3080/3099
+  const qr = await (
+    await fetch(`http://127.0.0.1:${PORT}/api/quick-add-qr`, {
+      headers: { 'x-ingress-path': '/api/hassio_ingress/abc123', 'x-forwarded-host': 'homeassistant.local:8123' }
+    })
+  ).json();
+  assert.equal(qr.url, `http://homeassistant.local:${PORT}/quick-add`);
+  assert.ok(qr.qrDataUrl.startsWith('data:image/png;base64,'));
+
+  console.log('ALL HOME ASSISTANT ADD-ON VERIFICATION CHECKS PASSED!');
+} finally {
+  proc.kill('SIGTERM');
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}

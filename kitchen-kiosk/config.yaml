@@ -1,0 +1,47 @@
+name: Kitchen Kiosk Dashboard
+description: Touch-first Samsung Tab A7 kiosk dashboard for Home Assistant, Instagram Reels recipes, and real-time Hebrew shopping list sync
+version: "1.0.0"
+slug: kitchen_kiosk
+url: https://github.com/Liorfru/kitchen-kiosk-ha-addon
+arch:
+  - aarch64
+  - amd64
+  - armv7
+startup: application
+init: false
+
+# Home Assistant sidebar integration (Ingress)
+ingress: true
+ingress_port: 3080
+ingress_stream: true
+panel_icon: "mdi:tablet-dashboard"
+panel_title: "Kitchen Kiosk"
+panel_admin: false
+
+# Direct LAN port for Samsung Tab A7 (Fully Kiosk Browser) & phone /quick-add (no HA login needed)
+ports:
+  3080/tcp: 3080
+ports_description:
+  3080/tcp: "Direct Kiosk URL for Samsung Tab A7 & Phone Recipe Quick-Add"
+
+# Auto-authenticate directly to Home Assistant Core via Supervisor (zero manual token needed)
+homeassistant_api: true
+hassio_api: true
+
+options:
+  shopping_group_code: ""
+  firebase_project_id: ""
+  firebase_api_key: ""
+  weather_city: "Tel Aviv"
+  weather_lat: 32.0853
+  weather_lon: 34.7818
+  screensaver_idle_minutes: 5
+
+schema:
+  shopping_group_code: str?
+  firebase_project_id: str?
+  firebase_api_key: password?
+  weather_city: str?
+  weather_lat: float?
+  weather_lon: float?
+  screensaver_idle_minutes: int(1,60)?

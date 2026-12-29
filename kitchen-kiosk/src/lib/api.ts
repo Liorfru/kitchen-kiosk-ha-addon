@@ -1,0 +1,126 @@
+import type {
+  CatalogItem,
+  DashboardSettings,
+  FamilyNote,
+  HaEntity,
+  ListHeader,
+  LocalCalendarEvent,
+  Recipe,
+  ShoppingItem,
+  WeatherData
+} from '../types';
+
+async function jsonFetch<T>(url: string, options?: RequestInit): Promise<T> {
+  const resp = await fetch(url, {
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(options?.headers || {})
+    }
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data?.error || `HTTP ${resp.status}`);
+  }
+  return data as T;
+}
+
+// Relative `./api/...` paths work seamlessly both under Home Assistant Ingress
+// (/api/hassio_ingress/<token>/) and direct port 3080 (for Tab A7 Fully Kiosk).
+export const api = {
+  getHealth: () =>
+    jsonFetch<{
+      ok: boolean;
+      isAddon: boolean;
+      lanIp: string;
+      port: number;
+      directUrl: string;
+      quickAddUrl: string;
+    }>('./api/health'),
+
+  getSettings: () => jsonFetch<DashboardSettings>('./api/settings'),
+  saveSettings: (patch: Partial<DashboardSettings>) =>
+    jsonFetch<DashboardSettings>('./api/settings', {
+      method: 'PUT',
+      body: JSON.stringify(patch)
+    }),
+
+  getHaStates: () => jsonFetch<{ mode: string; states: HaEntity[] }>('./api/ha/states'),
+  callHaService: (domain: string, service: string, payload: Record<string, any>) =>
+    jsonFetch<{ mode: string; states: HaEntity[] }>(
+      `./api/ha/services/${encodeURIComponent(domain)}/${encodeURIComponent(service)}`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  testHa: (url: string, token: string) =>
+    jsonFetch<{ ok: boolean; message?: string; locationName?: string; version?: string }>(
+      './api/ha/test',
+      { method: 'POST', body: JSON.stringify({ url, token }) }
+    ),
+  getHaCalendars: (startIso: string, endIso: string) =>
+    jsonFetch<{ mode: string; events: any[] }>(
+      `./api/ha/calendars?start=${encodeURIComponent(startIso)}&end=${encodeURIComponent(endIso)}`
+    ),
+
+  getWeather: () => jsonFetch<WeatherData>('./api/weather'),
+  searchCity: (q: string) =>
+    jsonFetch<{
+      results: Array<{ name: string; country: string; admin1: string; lat: number; lon: number }>;
+    }>(`./api/weather/search?q=${encodeURIComponent(q)}`),
+
+  getRecipes: () => jsonFetch<{ recipes: Recipe[] }>('./api/recipes'),
+  extractRecipe: (url: string, captionText?: string) =>
+    jsonFetch<{ extracted: Partial<Recipe> & { needsCaptionPaste?: boolean } }>(
+      './api/recipes/extract',
+      {
+        method: 'POST',
+        body: JSON.stringify({ url, captionText })
+      }
+    ),
+  createRecipe: (recipe: Partial<Recipe>) =>
+    jsonFetch<{ recipe: Recipe }>('./api/recipes', {
+      method: 'POST',
+      body: JSON.stringify(recipe)
+    }),
+  updateRecipe: (id: string, patch: Partial<Recipe>) =>
+    jsonFetch<{ recipe: Recipe }>(`./api/recipes/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(patch)
+    }),
+  deleteRecipe: (id: string) =>
+    jsonFetch<{ ok: boolean }>(`./api/recipes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  getQuickAddQr: () => jsonFetch<{ url: string; qrDataUrl: string }>('./api/quick-add-qr'),
+
+  getFamily: () => jsonFetch<{ notes: FamilyNote[]; events: LocalCalendarEvent[] }>('./api/family'),
+  addFamilyNote: (text: string, color: string) =>
+    jsonFetch<{ note: FamilyNote }>('./api/family/notes', {
+      method: 'POST',
+      body: JSON.stringify({ text, color })
+    }),
+  deleteFamilyNote: (id: string) =>
+    jsonFetch<{ ok: boolean }>(`./api/family/notes/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    }),
+  addFamilyEvent: (ev: Omit<LocalCalendarEvent, 'id'>) =>
+    jsonFetch<{ event: LocalCalendarEvent }>('./api/family/events', {
+      method: 'POST',
+      body: JSON.stringify(ev)
+    }),
+  deleteFamilyEvent: (id: string) =>
+    jsonFetch<{ ok: boolean }>(`./api/family/events/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    }),
+
+  getLocalShopping: () =>
+    jsonFetch<{ items: ShoppingItem[]; headers: ListHeader[]; catalog: CatalogItem[] }>(
+      './api/shopping/local'
+    ),
+  saveLocalShopping: (payload: {
+    items: ShoppingItem[];
+    headers: ListHeader[];
+    catalog: CatalogItem[];
+  }) =>
+    jsonFetch<{ ok: boolean }>('./api/shopping/local', {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    })
+};

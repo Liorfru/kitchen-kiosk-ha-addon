@@ -1,0 +1,501 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  BellRing,
+  Calendar,
+  ChefHat,
+  Home,
+  LayoutDashboard,
+  Moon,
+  Settings,
+  ShoppingCart,
+  Timer
+} from 'lucide-react';
+import type {
+  DashboardSettings,
+  FamilyNote,
+  HaEntity,
+  KitchenTimer,
+  LocalCalendarEvent,
+  NavTab,
+  Recipe,
+  WeatherData
+} from './types';
+import { api } from './lib/api';
+import { useShoppingList } from './lib/useShoppingList';
+import { formatCountdown, playKitchenChime } from './lib/kitchenUtils';
+import { WeatherIcon } from './components/WeatherIcon';
+import { HomeOverview } from './components/HomeOverview';
+import { SmartHomeView } from './components/SmartHomeView';
+import { ShoppingListView } from './components/ShoppingListView';
+import { RecipesView } from './components/RecipesView';
+import { KitchenToolsView } from './components/KitchenToolsView';
+import { CalendarNotesView } from './components/CalendarNotesView';
+import { ScreensaverOverlay } from './components/ScreensaverOverlay';
+import { SettingsView } from './components/SettingsView';
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const [settings, setSettings] = useState<DashboardSettings | null>(null);
+  const [now, setNow] = useState(() => new Date());
+
+  // Smart Home state
+  const [haMode, setHaMode] = useState('demo');
+  const [haEntities, setHaEntities] = useState<HaEntity[]>([]);
+  const [haEvents, setHaEvents] = useState<any[]>([]);
+
+  // Weather, Recipes, Family
+  const [weather, setWeather] = useState<WeatherData | null>(null);
+  const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
+  const [notes, setNotes] = useState<FamilyNote[]>([]);
+  const [localEvents, setLocalEvents] = useState<LocalCalendarEvent[]>([]);
+
+  // Kitchen Multi-Timers
+  const [timers, setTimers] = useState<KitchenTimer[]>([]);
+
+  // Screensaver / Dim Mode
+  const [screensaverActive, setScreensaverActive] = useState(false);
+  const lastInteractionRef = useRef<number>(Date.now());
+
+  // Shopping list (synced with Liorfru/shopping-list-android Firestore schema)
+  const shopping = useShoppingList(settings?.firebase);
+
+  const loadHaStates = useCallback(async () => {
+    try {
+      const data = await api.getHaStates();
+      setHaMode(data.mode);
+      setHaEntities(data.states || []);
+    } catch {
+      // Keep last known states
+    }
+  }, []);
+
+  const loadHaCalendars = useCallback(async () => {
+    try {
+      const start = new Date().toISOString();
+      const end = new Date(Date.now() + 7 * 86400_000).toISOString();
+      const res = await api.getHaCalendars(start, end);
+      setHaEvents(res.events || []);
+    } catch {
+      setHaEvents([]);
+    }
+  }, []);
+
+  const loadRecipes = useCallback(async () => {
+    try {
+      const res = await api.getRecipes();
+      setRecipes(res.recipes || []);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const loadWeather = useCallback(async () => {
+    try {
+      const res = await api.getWeather();
+      setWeather(res);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const loadFamily = useCallback(async () => {
+    try {
+      const res = await api.getFamily();
+      setNotes(res.notes || []);
+      setLocalEvents(res.events || []);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Initial load
+  useEffect(() => {
+    api.getSettings().then(setSettings).catch(() => {});
+    loadHaStates();
+    loadHaCalendars();
+    loadRecipes();
+    loadWeather();
+    loadFamily();
+  }, [loadHaStates, loadHaCalendars, loadRecipes, loadWeather, loadFamily]);
+
+  // Live SSE updates (instant refresh when wife sends an Instagram Reel from her phone!)
+  useEffect(() => {
+    const es = new EventSource('./api/events');
+    es.addEventListener('recipes_updated', () => {
+      loadRecipes();
+    });
+    es.addEventListener('ha_updated', () => {
+      loadHaStates();
+    });
+    es.addEventListener('settings_updated', (ev) => {
+      try {
+        setSettings(JSON.parse(ev.data));
+      } catch {
+        // ignore
+      }
+    });
+    return () => es.close();
+  }, [loadRecipes, loadHaStates]);
+
+  // 1-second clock + cooking timer tick + screensaver idle check
+  useEffect(() => {
+    const id = setInterval(() => {
+      setNow(new Date());
+
+      setTimers((prev) => {
+        if (prev.length === 0) return prev;
+        let chime = false;
+        const next = prev.map((t) => {
+          if (!t.running || t.finished) return t;
+          if (t.remainingSeconds <= 1) {
+            chime = true;
+            return { ...t, remainingSeconds: 0, running: false, finished: true };
+          }
+          return { ...t, remainingSeconds: t.remainingSeconds - 1 };
+        });
+        if (chime) {
+          playKitchenChime();
+          setScreensaverActive(false);
+        }
+        return next;
+      });
+    }, 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  // Periodic background refreshes (HA every 12s, Weather every 15m)
+  useEffect(() => {
+    const haPoll = setInterval(loadHaStates, 12_000);
+    const weatherPoll = setInterval(loadWeather, 15 * 60_000);
+    return () => {
+      clearInterval(haPoll);
+      clearInterval(weatherPoll);
+    };
+  }, [loadHaStates, loadWeather]);
+
+  // Idle Screensaver tracker (automatically paused while viewing a recipe in Cooking Mode or when a timer is ringing!)
+  useEffect(() => {
+    const bump = () => {
+      lastInteractionRef.current = Date.now();
+    };
+    window.addEventListener('pointerdown', bump, { passive: true });
+    window.addEventListener('keydown', bump, { passive: true });
+
+    const checker = setInterval(() => {
+      if (!settings?.screensaver.enabled) return;
+      if (selectedRecipe && activeTab === 'recipes') return; // Never dim while cooking!
+      if (timers.some((t) => t.finished)) return; // Never dim when timer is ringing!
+      const idleMs = Date.now() - lastInteractionRef.current;
+      const limitMs = Math.max(1, settings.screensaver.idleMinutes || 5) * 60_000;
+      if (idleMs >= limitMs) {
+        setScreensaverActive(true);
+      }
+    }, 10_000);
+
+    return () => {
+      window.removeEventListener('pointerdown', bump);
+      window.removeEventListener('keydown', bump);
+      clearInterval(checker);
+    };
+  }, [settings?.screensaver.enabled, settings?.screensaver.idleMinutes, selectedRecipe, activeTab, timers]);
+
+  const handleCallHa = useCallback(
+    async (domain: string, service: string, payload: Record<string, any>) => {
+      try {
+        const res = await api.callHaService(domain, service, payload);
+        setHaMode(res.mode);
+        setHaEntities(res.states || []);
+      } catch {
+        // ignore
+      }
+    },
+    []
+  );
+
+  // Kitchen Timer helpers
+  const addTimer = useCallback((label: string, seconds: number) => {
+    setTimers((prev) => [
+      {
+        id: `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        label,
+        totalSeconds: seconds,
+        remainingSeconds: seconds,
+        running: true,
+        finished: false
+      },
+      ...prev
+    ]);
+  }, []);
+
+  const toggleTimer = useCallback((id: string) => {
+    setTimers((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, running: !t.running } : t))
+    );
+  }, []);
+
+  const addMinuteToTimer = useCallback((id: string) => {
+    setTimers((prev) =>
+      prev.map((t) =>
+        t.id === id
+          ? {
+              ...t,
+              totalSeconds: t.totalSeconds + 60,
+              remainingSeconds: t.remainingSeconds + 60,
+              finished: false,
+              running: true
+            }
+          : t
+      )
+    );
+  }, []);
+
+  const resetTimer = useCallback((id: string) => {
+    setTimers((prev) =>
+      prev.map((t) =>
+        t.id === id
+          ? { ...t, remainingSeconds: t.totalSeconds, running: false, finished: false }
+          : t
+      )
+    );
+  }, []);
+
+  const deleteTimer = useCallback((id: string) => {
+    setTimers((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const activeShoppingCount = shopping.items.filter((i) => i.status === 'ACTIVE').length;
+  const activeTimersCount = timers.filter((t) => t.running || t.finished).length;
+
+  const time24 = `${String(now.getHours()).padStart(2, '0')}:${String(
+    now.getMinutes()
+  ).padStart(2, '0')}`;
+  const dateLabel = now.toLocaleDateString('he-IL', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short'
+  });
+
+  const navItems: Array<{
+    id: NavTab;
+    label: string;
+    icon: React.FC<{ className?: string }>;
+    badge?: number;
+  }> = [
+    { id: 'home', label: 'ראשי', icon: LayoutDashboard },
+    { id: 'recipes', label: 'מתכונים', icon: ChefHat, badge: recipes.length },
+    { id: 'shopping', label: 'קניות', icon: ShoppingCart, badge: activeShoppingCount },
+    { id: 'smarthome', label: 'בית חכם', icon: Home },
+    { id: 'kitchen', label: 'טיימרים', icon: Timer, badge: activeTimersCount },
+    { id: 'calendar', label: 'יומן', icon: Calendar },
+    { id: 'settings', label: 'הגדרות', icon: Settings }
+  ];
+
+  const nextEventTitle = localEvents[0]?.title || haEvents[0]?.title;
+
+  return (
+    <div className="h-screen w-screen flex bg-kiosk-bg text-slate-100 overflow-hidden">
+      {/* Slim Touch Navigation Rail (86px wide — ideal for 2000x1200 Tab A7) */}
+      <aside className="w-[86px] bg-kiosk-surface border-r border-kiosk-border flex flex-col items-center py-3 gap-1.5 shrink-0">
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              onClick={() => {
+                setActiveTab(item.id);
+                if (item.id !== 'recipes') setSelectedRecipe(null);
+              }}
+              className={`relative w-[70px] py-2.5 rounded-2xl flex flex-col items-center justify-center gap-1 transition-colors ${
+                active
+                  ? 'bg-amber-500/20 text-amber-300 border border-amber-400/50'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-kiosk-card border border-transparent'
+              }`}
+            >
+              <Icon className="w-6 h-6" />
+              <span className="text-[11px] font-semibold leading-none">{item.label}</span>
+              {item.badge !== undefined && item.badge > 0 && (
+                <span className="absolute top-1 right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-500 text-slate-950 text-[10px] font-bold flex items-center justify-center">
+                  {item.badge > 99 ? '99+' : item.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+
+        <div className="flex-1" />
+
+        {/* Manual Screensaver Sleep Button */}
+        <button
+          onClick={() => setScreensaverActive(true)}
+          className="w-[70px] py-2.5 rounded-2xl text-slate-400 hover:text-indigo-300 hover:bg-kiosk-card flex flex-col items-center gap-1"
+          title="שומר מסך"
+        >
+          <Moon className="w-5 h-5" />
+          <span className="text-[10px] font-medium">לילה</span>
+        </button>
+      </aside>
+
+      {/* Main Content Column */}
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+        {/* Compact Top Status Header (always shows 24H clock, weather °C, and live timers) */}
+        <header className="h-14 px-5 bg-kiosk-surface/95 border-b border-kiosk-border flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-4 min-w-0">
+            <div className="text-2xl font-mono font-bold tabular-nums tracking-tight text-slate-100">
+              {time24}
+            </div>
+            <div className="text-sm text-slate-400 hidden sm:block">{dateLabel}</div>
+            {weather && (
+              <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-kiosk-card border border-kiosk-border text-sm">
+                <WeatherIcon icon={weather.current.icon} className="w-4 h-4" />
+                <span className="font-semibold tabular-nums">{weather.current.temp}°C</span>
+                <span className="text-xs text-slate-400 hidden md:inline">{weather.city}</span>
+              </div>
+            )}
+          </div>
+
+          {/* Persistent Live Cooking Timers Bar */}
+          <div className="flex items-center gap-2 overflow-x-auto">
+            {timers.slice(0, 3).map((t) => (
+              <button
+                key={t.id}
+                onClick={() => setActiveTab('kitchen')}
+                className={`px-3 py-1.5 rounded-full text-xs font-mono font-bold flex items-center gap-1.5 border shrink-0 ${
+                  t.finished
+                    ? 'bg-amber-500 text-slate-950 border-amber-300 animate-pulse'
+                    : 'bg-amber-500/15 text-amber-200 border-amber-500/40'
+                }`}
+              >
+                {t.finished ? (
+                  <BellRing className="w-3.5 h-3.5" />
+                ) : (
+                  <Timer className="w-3.5 h-3.5" />
+                )}
+                <span className="max-w-[90px] truncate font-sans">{t.label}</span>
+                <span>{t.finished ? 'DONE!' : formatCountdown(t.remainingSeconds)}</span>
+              </button>
+            ))}
+          </div>
+        </header>
+
+        {/* Active Page */}
+        <main className="flex-1 overflow-hidden">
+          {activeTab === 'home' && (
+            <HomeOverview
+              haMode={haMode}
+              haEntities={haEntities}
+              onCallHa={handleCallHa}
+              weather={weather}
+              recipes={recipes}
+              onOpenRecipe={(r) => {
+                setSelectedRecipe(r);
+                setActiveTab('recipes');
+              }}
+              shoppingItems={shopping.items}
+              shoppingSyncMode={shopping.syncMode}
+              shoppingGroupCode={shopping.groupCode}
+              notes={notes}
+              events={localEvents}
+              haEvents={haEvents}
+              onNavigate={setActiveTab}
+              onStartQuickTimer={addTimer}
+            />
+          )}
+
+          {activeTab === 'recipes' && (
+            <RecipesView
+              recipes={recipes}
+              selectedRecipe={selectedRecipe}
+              onSelectRecipe={setSelectedRecipe}
+              onRecipesChanged={loadRecipes}
+              onAddIngredientsToShopping={shopping.addRecipeIngredients}
+              onStartTimer={addTimer}
+            />
+          )}
+
+          {activeTab === 'shopping' && (
+            <ShoppingListView
+              items={shopping.items}
+              headers={shopping.headers}
+              catalog={shopping.catalog}
+              syncMode={shopping.syncMode}
+              syncError={shopping.syncError}
+              groupCode={shopping.groupCode}
+              undoAction={shopping.undoAction}
+              onDismissUndo={shopping.dismissUndo}
+              onUndo={shopping.undoLastAction}
+              onRefresh={shopping.refreshNow}
+              onAddItem={shopping.addItem}
+              onSetStatus={shopping.setItemStatus}
+              onDeleteItem={shopping.deleteItem}
+              onClearPurchased={shopping.clearPurchased}
+              onAddHeader={shopping.addHeader}
+              onDeleteHeader={shopping.deleteHeader}
+              onOpenSettings={() => setActiveTab('settings')}
+            />
+          )}
+
+          {activeTab === 'smarthome' && (
+            <SmartHomeView
+              mode={haMode}
+              entities={haEntities}
+              onCallHa={handleCallHa}
+              onRefresh={loadHaStates}
+              onOpenSettings={() => setActiveTab('settings')}
+            />
+          )}
+
+          {activeTab === 'kitchen' && (
+            <KitchenToolsView
+              timers={timers}
+              onAddTimer={addTimer}
+              onToggleTimer={toggleTimer}
+              onAddMinute={addMinuteToTimer}
+              onResetTimer={resetTimer}
+              onDeleteTimer={deleteTimer}
+            />
+          )}
+
+          {activeTab === 'calendar' && (
+            <CalendarNotesView
+              notes={notes}
+              localEvents={localEvents}
+              haEvents={haEvents}
+              onRefresh={() => {
+                loadFamily();
+                loadHaCalendars();
+              }}
+            />
+          )}
+
+          {activeTab === 'settings' && settings && (
+            <SettingsView
+              settings={settings}
+              onSaved={(next) => {
+                setSettings(next);
+                loadHaStates();
+                loadHaCalendars();
+                loadWeather();
+              }}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Auto-Dimming Idle Screensaver */}
+      {screensaverActive && (
+        <ScreensaverOverlay
+          now={now}
+          weather={weather}
+          dimLevel={settings?.screensaver.dimLevel ?? 0.92}
+          nextEventTitle={nextEventTitle}
+          onWake={() => {
+            lastInteractionRef.current = Date.now();
+            setScreensaverActive(false);
+          }}
+        />
+      )}
+    </div>
+  );
+}
