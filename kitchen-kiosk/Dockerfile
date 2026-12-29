@@ -1,19 +1,13 @@
-ARG BUILD_FROM=ghcr.io/home-assistant/amd64-base:3.20
-FROM $BUILD_FROM
-
-RUN apk add --no-cache nodejs npm
+FROM node:20-alpine
 
 WORKDIR /app
 
+# Only install tiny runtime dependencies (express, cors, qrcode); frontend dist/ is prebuilt
 COPY package.json package-lock.json ./
-RUN npm ci --include=dev --no-audit --no-fund
+RUN npm ci --omit=dev --no-audit --no-fund
 
-COPY index.html postcss.config.js tailwind.config.js tsconfig.json vite.config.ts ./
-COPY src ./src
+COPY dist ./dist
 COPY server ./server
-
-RUN npm run build && npm prune --omit=dev
-
 COPY run.sh /run.sh
 RUN chmod a+x /run.sh
 
