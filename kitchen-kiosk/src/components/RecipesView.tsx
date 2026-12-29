@@ -88,6 +88,7 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
   const [formShortcode, setFormShortcode] = useState('');
   const [formImageUrl, setFormImageUrl] = useState('');
   const [extracting, setExtracting] = useState(false);
+  const [autoExtractingView, setAutoExtractingView] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editorMsg, setEditorMsg] = useState('');
 
@@ -205,10 +206,14 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
 
         if (extracted.needsCaptionPaste) {
           setEditorMsg(
-            'זיהינו את ה-Instagram Reel! הנגן המוטמע מוכן. אם תרצו גם רשימת מצרכים ושלבים לחיצים, הדביקו את הכיתוב בתיבה למטה ולחצו "פרק כיתוב".'
+            'זיהינו את ה-Reel, אך לא נמצא כיתוב פומבי (ייתכן שהפוסט פרטי). אפשר להדביק כיתוב ידנית למטה.'
           );
         } else {
-          setEditorMsg('✓ הפרטים נשלפו בהצלחה! אפשר לערוך לפני השמירה.');
+          setEditorMsg(
+            `✓ נשלפו אוטומטית ${(extracted.ingredients || []).length} מצרכים ו-${
+              (extracted.steps || []).length
+            } שלבים ישירות מ-Instagram!`
+          );
         }
       }
     } catch (err: any) {
@@ -270,6 +275,43 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
       onSelectRecipe(res.recipe);
     }
     onRecipesChanged();
+  };
+
+  const handleAutoExtractCurrentRecipe = async (recipe: Recipe) => {
+    if (!recipe.sourceUrl) return;
+    setAutoExtractingView(true);
+    try {
+      const { extracted } = await api.extractRecipe(recipe.sourceUrl);
+      if (
+        extracted &&
+        ((extracted.ingredients && extracted.ingredients.length > 0) ||
+          (extracted.steps && extracted.steps.length > 0))
+      ) {
+        const res = await api.updateRecipe(recipe.id, {
+          title: extracted.title || recipe.title,
+          author: extracted.author || recipe.author,
+          imageUrl: extracted.imageUrl || recipe.imageUrl,
+          servings: extracted.servings || recipe.servings,
+          cookMinutes: extracted.cookMinutes || recipe.cookMinutes,
+          ingredients: extracted.ingredients || recipe.ingredients,
+          steps: extracted.steps || recipe.steps,
+          notes: extracted.notes || recipe.notes
+        });
+        onSelectRecipe(res.recipe);
+        onRecipesChanged();
+        setToastMsg(
+          `✓ נשלפו אוטומטית ${(res.recipe.ingredients || []).length} מצרכים ו-${
+            (res.recipe.steps || []).length
+          } שלבים מהאינסטגרם!`
+        );
+      } else {
+        setToastMsg('לא נמצא כיתוב פומבי ב-Reel (אפשר להדביק ידנית בעריכה).');
+      }
+    } catch (err: any) {
+      setToastMsg(`שגיאה בשליפה: ${err.message}`);
+    } finally {
+      setAutoExtractingView(false);
+    }
   };
 
   const handleDeleteRecipe = async (recipe: Recipe) => {
@@ -376,6 +418,17 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
             >
               <Star className={`w-5 h-5 ${selectedRecipe.favorite ? 'fill-amber-400' : ''}`} />
             </button>
+            {selectedRecipe.sourceUrl && (
+              <button
+                type="button"
+                disabled={autoExtractingView}
+                onClick={() => handleAutoExtractCurrentRecipe(selectedRecipe)}
+                className="h-11 px-3.5 rounded-xl bg-pink-500/20 hover:bg-pink-500/30 border border-pink-500/40 flex items-center gap-1.5 text-sm text-pink-200 font-semibold disabled:opacity-50"
+              >
+                <Wand2 className="w-4 h-4" />
+                <span>{autoExtractingView ? 'שולף...' : 'שלוף מתכון מהקישור'}</span>
+              </button>
+            )}
             {selectedRecipe.sourceUrl && (
               <a
                 href={selectedRecipe.sourceUrl}
@@ -838,9 +891,9 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
                   </button>
                 </div>
 
-                {/* Smart Instagram Caption Parser */}
+                {/* Optional fallback Caption Parser (only needed if IG post is private) */}
                 <label className="text-xs font-semibold text-slate-400 block pt-1">
-                  הדבקת כיתוב מ-Instagram (אופציונלי — מפרק אוטומטית למצרכים ושלבים):
+                  באינסטגרם פומבי הכיתוב נשלף אוטומטית! תיבה זו אופציונלית רק לעריכה/פוסט פרטי:
                 </label>
                 <div className="flex gap-2 items-start">
                   <textarea

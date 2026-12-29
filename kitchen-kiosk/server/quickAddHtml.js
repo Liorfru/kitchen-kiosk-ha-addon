@@ -78,16 +78,16 @@ export function renderQuickAddPage() {
 <body>
   <div class="card">
     <h1>🍳 שליחת מתכון לטאבלט במטבח</h1>
-    <p class="sub">הדביקו קישור ל-Instagram Reel, Pinterest או אתר מתכונים — אפשר גם להדביק את טקסט הכיתוב מהאינסטגרם והמערכת תפרק מצרכים ושלבים אוטומטית.</p>
+    <p class="sub">פשוט הדביקו קישור ל-Instagram Reel (או Pinterest / אתר מתכונים) ולחצו שלח — המערכת שולפת ומפרקת אוטומטית את הכיתוב, המצרכים והשלבים בלי העתק-הדבק!</p>
 
     <form id="form">
       <label for="url">קישור למתכון / Instagram Reel</label>
       <input id="url" type="url" dir="ltr" placeholder="https://www.instagram.com/reel/..." />
 
-      <label for="title">שם המתכון (אופציונלי)</label>
-      <input id="title" type="text" placeholder="למשל: פסטה לימון מהירה" />
+      <label for="title">שם המתכון (אופציונלי — נשלף אוטומטית)</label>
+      <input id="title" type="text" placeholder="השאירו ריק לשליפה אוטומטית" />
 
-      <label for="caption">כיתוב / מצרכים והכנה (אופציונלי — מומלץ לאינסטגרם)</label>
+      <label for="caption">כיתוב ידני (אופציונלי — רק לפוסטים פרטיים)</label>
       <textarea id="caption" placeholder="הדביקו כאן את הכיתוב מה-Reel...&#10;מצרכים:&#10;200 גרם פסטה&#10;2 כפות שמן זית..."></textarea>
 
       <label>קטגוריות</label>

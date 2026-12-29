@@ -13,24 +13,32 @@ export function extractTimersFromStep(stepText: string): DetectedTimer[] {
   const results: DetectedTimer[] = [];
   const seen = new Set<number>();
 
+  if (/רבע\s*שעה/.test(stepText)) {
+    seen.add(900);
+    results.push({ label: '15 דק׳', seconds: 900 });
+  }
   if (/חצי\s*שעה/.test(stepText)) {
     seen.add(1800);
     results.push({ label: '30 דק׳', seconds: 1800 });
   }
+  if (/שעתיים/.test(stepText)) {
+    seen.add(7200);
+    results.push({ label: '2 שע׳', seconds: 7200 });
+  }
 
   const patterns: Array<{ rx: RegExp; mult: number; unit: string }> = [
     {
-      rx: /(\d+(?:\.\d+)?)\s*(?:שעות|שעה|שע׳|hours?|hrs?|hr)(?=$|[\s,.;:!?()\-–—])/gi,
+      rx: /(?:כ[־\-–]?)?(\d+(?:\.\d+)?)\s*(?:שעות|שעה|שע׳|hours?|hrs?|hr)(?=$|[\s,.;:!?()\-–—])/gi,
       mult: 3600,
       unit: 'שע׳'
     },
     {
-      rx: /(\d+(?:\.\d+)?)\s*(?:דקות|דקה|דק׳|דק'|minutes?|mins?|min)(?=$|[\s,.;:!?()\-–—])/gi,
+      rx: /(?:כ[־\-–]?)?(\d+(?:\.\d+)?)\s*(?:דקות|דקה|דק׳|דק'|minutes?|mins?|min)(?=$|[\s,.;:!?()\-–—])/gi,
       mult: 60,
       unit: 'דק׳'
     },
     {
-      rx: /(\d+)\s*(?:שניות|שנייה|שנ׳|seconds?|secs?|sec)(?=$|[\s,.;:!?()\-–—])/gi,
+      rx: /(?:כ[־\-–]?)?(\d+)\s*(?:שניות|שנייה|שנ׳|seconds?|secs?|sec)(?=$|[\s,.;:!?()\-–—])/gi,
       mult: 1,
       unit: 'שנ׳'
     }
@@ -46,6 +54,16 @@ export function extractTimersFromStep(stepText: string): DetectedTimer[] {
       seen.add(seconds);
       results.push({ label: `${m[1]} ${unit}`, seconds });
     }
+  }
+
+  // Standalone "שעה" (1 hour) when not preceded by a number or "חצי"/"רבע"
+  if (
+    !seen.has(3600) &&
+    !/(?:חצי|רבע|\d+)\s*שעה/.test(stepText) &&
+    /(?:^|[\s,(־\-])(?:למשך\s+|כ[־\-]?)?שעה(?=$|[\s,.;:!?()\-–—])/.test(stepText)
+  ) {
+    seen.add(3600);
+    results.push({ label: 'שעה', seconds: 3600 });
   }
 
   return results.slice(0, 3);

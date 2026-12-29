@@ -28,7 +28,7 @@ const parsed = parseRecipeText(sampleCaption);
 assert.equal(parsed.title, 'פסטה לימון ושום מושלמת 🍋');
 assert.equal(parsed.ingredients.length, 3);
 assert.equal(parsed.steps.length, 2);
-assert.equal(parsed.cookMinutes, 10);
+assert.equal(parsed.cookMinutes, 12);
 
 // 3. Test built index.html uses relative `./assets/` paths for Home Assistant Ingress
 const builtIndex = fs.readFileSync(path.resolve('dist/index.html'), 'utf8');
@@ -117,6 +117,22 @@ try {
     await fetch(`http://127.0.0.1:${PORT}/api/weather/search?q=${encodeURIComponent('Ra\'anana')}`)
   ).json();
   assert.ok(enCity.results.length > 0, 'Should find English city Ra\'anana');
+
+  // Check automatic Instagram Reel caption extraction via /api/recipes/extract
+  const igExtract = await (
+    await fetch(`http://127.0.0.1:${PORT}/api/recipes/extract`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url: 'https://www.instagram.com/reel/DhSyjWFo3aS/?bqrl=MXZxMzA2c2k2ODg1Yw%3D%3D'
+      })
+    })
+  ).json();
+  assert.equal(igExtract.extracted.title, 'מרק עדשים ירוקות ובורגול');
+  assert.equal(igExtract.extracted.author, '@elitaofek11');
+  assert.equal(igExtract.extracted.ingredients.length, 12);
+  assert.equal(igExtract.extracted.steps.length, 8);
+  assert.equal(igExtract.extracted.cookMinutes, 50);
 
   console.log('ALL HOME ASSISTANT ADD-ON VERIFICATION CHECKS PASSED!');
 } finally {
