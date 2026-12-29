@@ -397,17 +397,19 @@ export default function App() {
               haMode={haMode}
               haEntities={haEntities}
               selectedEntities={settings?.ha.selectedEntities || []}
-              onSaveSelectedEntities={async (nextIds) => {
+              defaultSpeakerId={settings?.music?.defaultSpeaker || ''}
+              onSelectDefaultSpeaker={async (entityId) => {
                 if (!settings) return;
-                const next = { ...settings, ha: { ...settings.ha, selectedEntities: nextIds } };
+                const next = { ...settings, music: { defaultSpeaker: entityId } };
                 setSettings(next);
                 try {
-                  const saved = await api.saveSettings({ ha: next.ha });
+                  const saved = await api.saveSettings({ music: { defaultSpeaker: entityId } });
                   setSettings(saved);
                 } catch {
                   // ignore
                 }
               }}
+              onStatesUpdated={(states) => setHaEntities(states)}
               onCallHa={handleCallHa}
               weather={weather}
               recipes={recipes}

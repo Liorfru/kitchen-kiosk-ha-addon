@@ -62,8 +62,41 @@ function createDefaultStore() {
         enabled: true,
         idleMinutes: 5,
         dimLevel: 0.92
+      },
+      music: {
+        defaultSpeaker: ''
       }
     },
+    musicPresets: [
+      {
+        id: 'ytm-1',
+        label: 'פופ ישראלי 🇮🇱',
+        query: 'Israeli Pop',
+        mediaType: 'playlist',
+        radio: true
+      },
+      {
+        id: 'ytm-2',
+        label: 'בישול בכיף 🍳',
+        query: 'Chill Cooking Jazz',
+        mediaType: 'playlist',
+        radio: true
+      },
+      {
+        id: 'ytm-3',
+        label: 'עברי שקט ☕',
+        query: 'מוזיקה ישראלית שקטה',
+        mediaType: 'playlist',
+        radio: true
+      },
+      {
+        id: 'ytm-4',
+        label: 'להיטים 🔥',
+        query: 'Today Top Hits',
+        mediaType: 'playlist',
+        radio: true
+      }
+    ],
     recipes: [
       {
         id: 'recipe-ig-sample-1',
@@ -336,8 +369,12 @@ export function loadStore() {
           ha: { ...defaults.settings.ha, ...(parsed.settings?.ha || {}) },
           firebase: { ...defaults.settings.firebase, ...(parsed.settings?.firebase || {}) },
           weather: { ...defaults.settings.weather, ...(parsed.settings?.weather || {}) },
-          screensaver: { ...defaults.settings.screensaver, ...(parsed.settings?.screensaver || {}) }
-        }
+          screensaver: { ...defaults.settings.screensaver, ...(parsed.settings?.screensaver || {}) },
+          music: { ...defaults.settings.music, ...(parsed.settings?.music || {}) }
+        },
+        musicPresets: Array.isArray(parsed.musicPresets)
+          ? parsed.musicPresets
+          : defaults.musicPresets
       });
       return cache;
     }

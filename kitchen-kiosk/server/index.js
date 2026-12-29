@@ -12,6 +12,9 @@ import {
   callHaService,
   getHaCalendarEvents,
   getHaStates,
+  playYouTubeMusic,
+  proxyHaMediaImage,
+  searchYouTubeMusic,
   testHaConnection
 } from './haClient.js';
 import { getWeather, searchCity } from './weather.js';
@@ -135,7 +138,8 @@ app.put('/api/settings', (req, res) => {
     ha: { ...store.settings.ha, ...(patch.ha || {}) },
     firebase: { ...store.settings.firebase, ...(patch.firebase || {}) },
     weather: { ...store.settings.weather, ...(patch.weather || {}) },
-    screensaver: { ...store.settings.screensaver, ...(patch.screensaver || {}) }
+    screensaver: { ...store.settings.screensaver, ...(patch.screensaver || {}) },
+    music: { ...store.settings.music, ...(patch.music || {}) }
   };
   saveStore(store);
   broadcast('settings_updated', store.settings);
@@ -191,6 +195,76 @@ app.get('/api/ha/calendars', async (req, res) => {
   } catch (err) {
     res.status(502).json({ error: err.message, events: [] });
   }
+});
+
+app.get('/api/ha/media-proxy', async (req, res) => {
+  try {
+    const store = loadStore();
+    const img = await proxyHaMediaImage(store.settings.ha, req.query.path || '');
+    res.setHeader('Content-Type', img.contentType);
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.send(img.buffer);
+  } catch {
+    res.status(404).end();
+  }
+});
+
+// --- YouTube Music -> Google Speakers (Music Assistant / HA media_player) ---
+app.post('/api/music/search', async (req, res) => {
+  try {
+    const store = loadStore();
+    const data = await searchYouTubeMusic(store.settings.ha, req.body?.query || '');
+    res.json(data);
+  } catch (err) {
+    res.status(502).json({ error: err.message, results: [] });
+  }
+});
+
+app.post('/api/music/play', async (req, res) => {
+  try {
+    const store = loadStore();
+    const data = await playYouTubeMusic(store.settings.ha, {
+      entityId: req.body?.entityId,
+      query: req.body?.query,
+      mediaType: req.body?.mediaType || '',
+      radioMode: req.body?.radioMode !== false
+    });
+    broadcast('ha_updated', { domain: 'media_player', service: 'play_media' });
+    res.json(data);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/music/presets', (_req, res) => {
+  const store = loadStore();
+  res.json({ presets: store.musicPresets || [] });
+});
+
+app.post('/api/music/presets', (req, res) => {
+  const store = loadStore();
+  const label = String(req.body?.label || '').trim();
+  const query = String(req.body?.query || '').trim();
+  if (!label || !query) {
+    return res.status(400).json({ error: 'Label and query/URL are required' });
+  }
+  const preset = {
+    id: `ytm-${crypto.randomUUID().slice(0, 8)}`,
+    label,
+    query,
+    mediaType: String(req.body?.mediaType || 'playlist'),
+    radio: req.body?.radio !== false
+  };
+  store.musicPresets = [preset, ...(store.musicPresets || [])];
+  saveStore(store);
+  res.status(201).json({ preset, presets: store.musicPresets });
+});
+
+app.delete('/api/music/presets/:id', (req, res) => {
+  const store = loadStore();
+  store.musicPresets = (store.musicPresets || []).filter((p) => p.id !== req.params.id);
+  saveStore(store);
+  res.json({ ok: true, presets: store.musicPresets });
 });
 
 // --- Weather ---

@@ -177,6 +177,32 @@ function createDemoEntities() {
       last_changed: now
     },
     {
+      entity_id: 'media_player.kitchen_speaker',
+      state: 'playing',
+      attributes: {
+        friendly_name: 'רמקול מטבח · Kitchen Nest',
+        media_title: 'שיר של יום חולין',
+        media_artist: 'אילנית · YouTube Music',
+        media_album_name: 'קלאסיקות ישראליות',
+        volume_level: 0.45,
+        is_volume_muted: false,
+        app_name: 'YouTube Music'
+      },
+      last_changed: now
+    },
+    {
+      entity_id: 'media_player.living_room_speaker',
+      state: 'idle',
+      attributes: {
+        friendly_name: 'רמקול סלון · Living Google Home',
+        media_title: '',
+        media_artist: '',
+        volume_level: 0.4,
+        is_volume_muted: false
+      },
+      last_changed: now
+    },
+    {
       entity_id: 'calendar.family',
       state: 'off',
       attributes: {
@@ -333,6 +359,222 @@ export async function callHaService(haConfig, domain, service, payload = {}) {
   return { mode: conn.mode, states: sanitizeHaStates(states) };
 }
 
+let cachedMaInfo = { checkedAt: 0, domain: null, configEntryId: null };
+
+async function detectMusicAssistant(conn) {
+  if (Date.now() - cachedMaInfo.checkedAt < 5 * 60_000 && cachedMaInfo.checkedAt > 0) {
+    return cachedMaInfo;
+  }
+  try {
+    const services = await haFetch(conn, '/api/services');
+    let domain = null;
+    if (Array.isArray(services)) {
+      if (services.some((s) => s.domain === 'music_assistant')) domain = 'music_assistant';
+      else if (services.some((s) => s.domain === 'mass')) domain = 'mass';
+    }
+    let configEntryId = null;
+    if (domain) {
+      const entries = await haFetch(conn, '/api/config/config_entries/entry').catch(() => null);
+      if (Array.isArray(entries)) {
+        const match = entries.find((e) => e.domain === domain && e.state === 'loaded') ||
+          entries.find((e) => e.domain === domain);
+        if (match?.entry_id) configEntryId = match.entry_id;
+      }
+    }
+    cachedMaInfo = { checkedAt: Date.now(), domain, configEntryId };
+  } catch {
+    cachedMaInfo = { checkedAt: Date.now(), domain: null, configEntryId: null };
+  }
+  return cachedMaInfo;
+}
+
+export async function searchYouTubeMusic(haConfig, query) {
+  const q = String(query || '').trim();
+  if (!q) return { engine: 'none', results: [] };
+  const conn = resolveHaConnection(haConfig);
+
+  if (conn.mode === 'demo') {
+    return {
+      engine: 'demo',
+      results: [
+        {
+          id: q,
+          title: `${q} — Top Match`,
+          subtitle: 'YouTube Music · Track',
+          mediaType: 'track',
+          uri: q,
+          image: ''
+        },
+        {
+          id: `${q}-playlist`,
+          title: `${q} Mix`,
+          subtitle: 'YouTube Music · Playlist',
+          mediaType: 'playlist',
+          uri: `${q} mix`,
+          image: ''
+        },
+        {
+          id: `${q}-artist`,
+          title: q,
+          subtitle: 'YouTube Music · Artist Radio',
+          mediaType: 'artist',
+          uri: q,
+          image: ''
+        }
+      ]
+    };
+  }
+
+  const ma = await detectMusicAssistant(conn);
+  if (!ma.domain) {
+    return { engine: 'direct', results: [] };
+  }
+
+  const payload = {
+    name: q,
+    limit: 8
+  };
+  if (ma.configEntryId) {
+    payload.config_entry_id = ma.configEntryId;
+  }
+
+  try {
+    const resp = await haFetch(conn, `/api/services/${ma.domain}/search?return_response=true`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    const sr = resp?.service_response || resp || {};
+    const out = [];
+    const pushItems = (list, mediaType, label) => {
+      if (!Array.isArray(list)) return;
+      for (const item of list.slice(0, 5)) {
+        const uri = item.uri || item.item_id || item.name;
+        if (!uri) continue;
+        const artistName = Array.isArray(item.artists)
+          ? item.artists.map((a) => a?.name || a).filter(Boolean).join(', ')
+          : item.artist || '';
+        out.push({
+          id: String(uri),
+          title: String(item.name || q),
+          subtitle: [artistName, label].filter(Boolean).join(' · '),
+          mediaType,
+          uri: String(uri),
+          image: String(item.image || item.metadata?.images?.[0]?.path || '')
+        });
+      }
+    };
+    pushItems(sr.tracks, 'track', 'שיר');
+    pushItems(sr.playlists, 'playlist', 'פלייליסט');
+    pushItems(sr.artists, 'artist', 'אמן');
+    pushItems(sr.albums, 'album', 'אלבום');
+
+    return { engine: ma.domain, results: out.slice(0, 12) };
+  } catch (err) {
+    return { engine: ma.domain, error: err.message, results: [] };
+  }
+}
+
+export async function playYouTubeMusic(
+  haConfig,
+  { entityId, query, mediaType = '', radioMode = true }
+) {
+  if (!entityId) throw new Error('יש לבחור רמקול Google לניגון');
+  const mediaId = String(query || '').trim();
+  if (!mediaId) throw new Error('יש להזין שם שיר, אמן, פלייליסט או קישור YouTube Music');
+
+  const conn = resolveHaConnection(haConfig);
+  if (conn.mode === 'demo') {
+    const target = demoStates.find((e) => e.entity_id === entityId);
+    if (target) {
+      target.state = 'playing';
+      target.attributes = {
+        ...target.attributes,
+        media_title: mediaId,
+        media_artist: 'YouTube Music · Google Cast',
+        app_name: 'YouTube Music'
+      };
+      target.last_changed = new Date().toISOString();
+    }
+    return { mode: 'demo', engine: 'demo', states: sanitizeHaStates(demoStates) };
+  }
+
+  const ma = await detectMusicAssistant(conn);
+  let engineUsed = 'media_player';
+
+  if (ma.domain) {
+    const maPayload = {
+      entity_id: entityId,
+      media_id: mediaId,
+      enqueue: 'replace'
+    };
+    if (mediaType && ['track', 'playlist', 'artist', 'album', 'radio'].includes(mediaType)) {
+      maPayload.media_type = mediaType;
+    }
+    if (radioMode && !mediaId.startsWith('http')) {
+      maPayload.radio_mode = true;
+    }
+
+    try {
+      await haFetch(conn, `/api/services/${ma.domain}/play_media`, {
+        method: 'POST',
+        body: JSON.stringify(maPayload)
+      });
+      engineUsed = ma.domain;
+    } catch {
+      // Fallback to standard HA media_player.play_media (e.g. if speaker isn't a MA player)
+      await haFetch(conn, '/api/services/media_player/play_media', {
+        method: 'POST',
+        body: JSON.stringify({
+          entity_id: entityId,
+          media_content_id: mediaId,
+          media_content_type: mediaType || 'music'
+        })
+      });
+    }
+  } else {
+    await haFetch(conn, '/api/services/media_player/play_media', {
+      method: 'POST',
+      body: JSON.stringify({
+        entity_id: entityId,
+        media_content_id: mediaId,
+        media_content_type: mediaType || 'music'
+      })
+    });
+  }
+
+  const states = await haFetch(conn, '/api/states');
+  return { mode: conn.mode, engine: engineUsed, states: sanitizeHaStates(states) };
+}
+
+export async function proxyHaMediaImage(haConfig, rawPath) {
+  const pathStr = String(rawPath || '').trim();
+  if (!pathStr) throw new Error('Missing image path');
+  // Allow only HA proxy paths or safe https image URLs (e.g. lh3.googleusercontent.com / i.ytimg.com)
+  if (/^https?:\/\//i.test(pathStr)) {
+    const resp = await fetch(pathStr);
+    if (!resp.ok) throw new Error(`Image HTTP ${resp.status}`);
+    return {
+      contentType: resp.headers.get('content-type') || 'image/jpeg',
+      buffer: Buffer.from(await resp.arrayBuffer())
+    };
+  }
+  if (!pathStr.startsWith('/api/')) {
+    throw new Error('Unsupported proxy path');
+  }
+  const conn = resolveHaConnection(haConfig);
+  if (conn.mode === 'demo' || !conn.url || !conn.token) {
+    throw new Error('No live HA connection');
+  }
+  const resp = await fetch(`${normalizeHaUrl(conn.url)}${pathStr}`, {
+    headers: { Authorization: `Bearer ${conn.token}` }
+  });
+  if (!resp.ok) throw new Error(`HA Image HTTP ${resp.status}`);
+  return {
+    contentType: resp.headers.get('content-type') || 'image/jpeg',
+    buffer: Buffer.from(await resp.arrayBuffer())
+  };
+}
+
 export async function getHaCalendarEvents(haConfig, startIso, endIso) {
   const conn = resolveHaConnection(haConfig);
   if (conn.mode === 'demo') {
@@ -439,6 +681,29 @@ function applyDemoService(domain, service, payload) {
       target.state = payload.hvac_mode;
     } else if (service === 'turn_off') {
       target.state = 'off';
+    }
+  } else if (domain === 'media_player') {
+    if (service === 'media_play_pause') {
+      target.state = target.state === 'playing' ? 'paused' : 'playing';
+    } else if (service === 'media_play') {
+      target.state = 'playing';
+    } else if (service === 'media_pause') {
+      target.state = 'paused';
+    } else if (service === 'media_stop' || service === 'turn_off') {
+      target.state = 'idle';
+    } else if (service === 'media_next_track') {
+      target.state = 'playing';
+      target.attributes.media_title = 'עטור מצחך';
+      target.attributes.media_artist = 'אריק איינשטיין · YouTube Music';
+    } else if (service === 'media_previous_track') {
+      target.state = 'playing';
+      target.attributes.media_title = 'שיר של יום חולין';
+      target.attributes.media_artist = 'אילנית · YouTube Music';
+    } else if (service === 'volume_set' && typeof payload.volume_level === 'number') {
+      target.attributes.volume_level = Math.max(0, Math.min(1, payload.volume_level));
+      target.attributes.is_volume_muted = false;
+    } else if (service === 'volume_mute' && typeof payload.is_volume_muted === 'boolean') {
+      target.attributes.is_volume_muted = payload.is_volume_muted;
     }
   } else if (domain === 'cover') {
     if (service === 'open_cover') {

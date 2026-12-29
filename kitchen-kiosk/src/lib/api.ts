@@ -5,6 +5,8 @@ import type {
   HaEntity,
   ListHeader,
   LocalCalendarEvent,
+  MusicPreset,
+  MusicSearchResult,
   Recipe,
   ShoppingItem,
   WeatherData
@@ -59,6 +61,33 @@ export const api = {
   getHaCalendars: (startIso: string, endIso: string) =>
     jsonFetch<{ mode: string; events: any[] }>(
       `./api/ha/calendars?start=${encodeURIComponent(startIso)}&end=${encodeURIComponent(endIso)}`
+    ),
+
+  searchMusic: (query: string) =>
+    jsonFetch<{ engine: string; error?: string; results: MusicSearchResult[] }>(
+      './api/music/search',
+      { method: 'POST', body: JSON.stringify({ query }) }
+    ),
+  playMusic: (payload: {
+    entityId: string;
+    query: string;
+    mediaType?: string;
+    radioMode?: boolean;
+  }) =>
+    jsonFetch<{ mode: string; engine: string; states: HaEntity[] }>('./api/music/play', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  getMusicPresets: () => jsonFetch<{ presets: MusicPreset[] }>('./api/music/presets'),
+  addMusicPreset: (preset: { label: string; query: string; mediaType?: string; radio?: boolean }) =>
+    jsonFetch<{ preset: MusicPreset; presets: MusicPreset[] }>('./api/music/presets', {
+      method: 'POST',
+      body: JSON.stringify(preset)
+    }),
+  deleteMusicPreset: (id: string) =>
+    jsonFetch<{ ok: boolean; presets: MusicPreset[] }>(
+      `./api/music/presets/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
     ),
 
   getWeather: () => jsonFetch<WeatherData>('./api/weather'),

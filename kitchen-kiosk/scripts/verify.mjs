@@ -161,6 +161,10 @@ try {
   assert.equal(igExtract.extracted.steps.length, 8);
   assert.equal(igExtract.extracted.cookMinutes, 50);
 
+  // Check YouTube Music presets API
+  const presetsRes = await (await fetch(`http://127.0.0.1:${PORT}/api/music/presets`)).json();
+  assert.ok(Array.isArray(presetsRes.presets) && presetsRes.presets.length >= 4);
+
   console.log('ALL HOME ASSISTANT ADD-ON VERIFICATION CHECKS PASSED!');
 } finally {
   proc.kill('SIGTERM');

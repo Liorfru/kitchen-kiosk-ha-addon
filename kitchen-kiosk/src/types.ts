@@ -30,6 +30,26 @@ export interface DashboardSettings {
     idleMinutes: number;
     dimLevel: number;
   };
+  music?: {
+    defaultSpeaker: string;
+  };
+}
+
+export interface MusicPreset {
+  id: string;
+  label: string;
+  query: string;
+  mediaType: string;
+  radio: boolean;
+}
+
+export interface MusicSearchResult {
+  id: string;
+  title: string;
+  subtitle: string;
+  mediaType: string;
+  uri: string;
+  image: string;
 }
 
 export interface HaEntity {
