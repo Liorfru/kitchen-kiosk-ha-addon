@@ -285,7 +285,7 @@ export const ShoppingListView: React.FC<ShoppingListViewProps> = ({
             )}
           </button>
 
-          {syncMode === 'synced' && (
+          {(syncMode === 'synced' || syncMode === 'error') && (
             <button
               onClick={onRefresh}
               className="p-2.5 rounded-xl bg-kiosk-surface border border-kiosk-border hover:bg-kiosk-card"

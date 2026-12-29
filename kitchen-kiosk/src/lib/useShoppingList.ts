@@ -24,13 +24,29 @@ export interface UndoAction {
   previousChangedAt: number;
 }
 
+export interface ShoppingSyncOptions {
+  isShoppingTab?: boolean;
+  isScreensaver?: boolean;
+}
+
 /**
- * Feather-light Cloud Firestore REST v1 client (zero heavy Firebase SDK bundle — ideal for Tab A7!)
- * 100% schema-compatible with Liorfru/shopping-list-android FirestoreSyncManager.kt:
+ * Quota-safe Cloud Firestore REST v1 client matching Liorfru/shopping-list-android:
  *   groups/{groupCode}/items/{itemId}
  *   groups/{groupCode}/catalog/{base64url(normalizedName)}
  *   groups/{groupCode}/catalog/__header_{headerId}
+ *
+ * Designed for 24/7 wall-mounted kiosks on Firebase's free Spark tier (50k reads/day):
+ * - Catalog/headers are fetched once on startup + on manual refresh (never polled every few seconds).
+ * - Items are refreshed on startup, when opening the Shopping tab (debounced 15s),
+ *   every 60s while actively viewing the Shopping tab, and every 15 min in the background.
+ * - Zero polling while screensaver is active or tab is hidden.
+ * - Automatic 15-minute backoff on HTTP 429 / Quota Exceeded, with localStorage cache fallback.
  */
+
+const ACTIVE_TAB_POLL_MS = 60_000; // 60s while actively on Shopping tab
+const BACKGROUND_POLL_MS = 15 * 60_000; // 15m while on other tabs
+const TAB_SWITCH_MIN_GAP_MS = 15_000; // Don't re-fetch if fetched < 15s ago
+const QUOTA_BACKOFF_MS = 15 * 60_000; // Pause auto-polling for 15m after quota error
 
 interface FsValue {
   stringValue?: string;
@@ -191,6 +207,13 @@ function fsBaseUrl(projectId: string): string {
   )}/databases/(default)/documents`;
 }
 
+function isQuotaError(status: number, message: string): boolean {
+  return (
+    status === 429 ||
+    /quota|resource_exhausted|too many requests/i.test(message || '')
+  );
+}
+
 async function fsListCollection(
   projectId: string,
   apiKey: string,
@@ -202,7 +225,11 @@ async function fsListCollection(
   const resp = await fetch(url);
   if (!resp.ok) {
     const errBody = await resp.json().catch(() => ({}));
-    throw new Error(errBody?.error?.message || `Firestore HTTP ${resp.status}`);
+    const msg = errBody?.error?.message || `Firestore HTTP ${resp.status}`;
+    const err: any = new Error(msg);
+    err.status = resp.status;
+    err.isQuota = isQuotaError(resp.status, msg);
+    throw err;
   }
   const data = await resp.json();
   return Array.isArray(data.documents) ? data.documents : [];
@@ -222,7 +249,11 @@ async function fsUpsertDoc(
   });
   if (!resp.ok) {
     const errBody = await resp.json().catch(() => ({}));
-    throw new Error(errBody?.error?.message || `Firestore write HTTP ${resp.status}`);
+    const msg = errBody?.error?.message || `Firestore write HTTP ${resp.status}`;
+    const err: any = new Error(msg);
+    err.status = resp.status;
+    err.isQuota = isQuotaError(resp.status, msg);
+    throw err;
   }
 }
 
@@ -231,11 +262,63 @@ async function fsDeleteDoc(projectId: string, apiKey: string, docPath: string): 
   const resp = await fetch(url, { method: 'DELETE' });
   if (!resp.ok && resp.status !== 404) {
     const errBody = await resp.json().catch(() => ({}));
-    throw new Error(errBody?.error?.message || `Firestore delete HTTP ${resp.status}`);
+    const msg = errBody?.error?.message || `Firestore delete HTTP ${resp.status}`;
+    const err: any = new Error(msg);
+    err.status = resp.status;
+    err.isQuota = isQuotaError(resp.status, msg);
+    throw err;
   }
 }
 
-export function useShoppingList(firebaseSettings: DashboardSettings['firebase'] | undefined) {
+function cacheKeyForGroup(groupCode: string): string {
+  return `kiosk_shopping_cache_${groupCode}`;
+}
+
+function saveBrowserCache(
+  groupCode: string,
+  items: ShoppingItem[],
+  headers: ListHeader[],
+  catalog: CatalogItem[]
+) {
+  try {
+    localStorage.setItem(
+      cacheKeyForGroup(groupCode),
+      JSON.stringify({ items, headers, catalog, savedAt: Date.now() })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function loadBrowserCache(groupCode: string): {
+  items: ShoppingItem[];
+  headers: ListHeader[];
+  catalog: CatalogItem[];
+} | null {
+  try {
+    const raw = localStorage.getItem(cacheKeyForGroup(groupCode));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed?.items)) {
+      return {
+        items: parsed.items,
+        headers: Array.isArray(parsed.headers) ? parsed.headers : [],
+        catalog: Array.isArray(parsed.catalog) ? parsed.catalog : []
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export function useShoppingList(
+  firebaseSettings: DashboardSettings['firebase'] | undefined,
+  options: ShoppingSyncOptions = {}
+) {
+  const isShoppingTab = Boolean(options.isShoppingTab);
+  const isScreensaver = Boolean(options.isScreensaver);
+
   const [items, setItems] = useState<ShoppingItem[]>([]);
   const [headers, setHeaders] = useState<ListHeader[]>([]);
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
@@ -247,6 +330,8 @@ export function useShoppingList(firebaseSettings: DashboardSettings['firebase'] 
   const headersRef = useRef<ListHeader[]>([]);
   const catalogRef = useRef<CatalogItem[]>([]);
   const pendingWritesRef = useRef<number>(0);
+  const lastItemsFetchRef = useRef<number>(0);
+  const quotaBackoffUntilRef = useRef<number>(0);
 
   itemsRef.current = items;
   headersRef.current = headers;
@@ -259,7 +344,10 @@ export function useShoppingList(firebaseSettings: DashboardSettings['firebase'] 
 
   const persistLocal = useCallback(
     (nextItems: ShoppingItem[], nextHeaders: ListHeader[], nextCatalog: CatalogItem[]) => {
-      if (hasCloudConfig) return;
+      if (hasCloudConfig) {
+        saveBrowserCache(normalizedGroupCode, nextItems, nextHeaders, nextCatalog);
+        return;
+      }
       api
         .saveLocalShopping({
           items: nextItems,
@@ -268,52 +356,98 @@ export function useShoppingList(firebaseSettings: DashboardSettings['firebase'] 
         })
         .catch(() => {});
     },
-    [hasCloudConfig]
+    [hasCloudConfig, normalizedGroupCode]
   );
 
-  const pullFromFirestore = useCallback(async () => {
-    if (!hasCloudConfig || pendingWritesRef.current > 0) return;
-    try {
-      const [itemDocs, catDocs] = await Promise.all([
-        fsListCollection(projectId, apiKey, `groups/${encodeURIComponent(normalizedGroupCode)}/items`),
-        fsListCollection(projectId, apiKey, `groups/${encodeURIComponent(normalizedGroupCode)}/catalog`)
-      ]);
-
-      const nextItems = itemDocs
-        .map((d) => decodeShoppingItem(d, normalizedGroupCode))
-        .filter((x): x is ShoppingItem => x !== null);
-
-      const nextHeaders: ListHeader[] = [];
-      const nextCatalog: CatalogItem[] = [];
-      for (const d of catDocs) {
-        const rawId = docIdFromName(d.name);
-        const isHeader =
-          rawId.startsWith(HEADER_DOC_PREFIX) || getStr(d.fields, 'docType') === HEADER_DOC_TYPE;
-        if (isHeader) {
-          const h = decodeHeader(d, normalizedGroupCode);
-          if (h) nextHeaders.push(h);
-        } else {
-          const c = decodeCatalog(d, normalizedGroupCode);
-          if (c) nextCatalog.push(c);
-        }
-      }
-
-      if (pendingWritesRef.current === 0) {
-        setItems(nextItems);
-        setHeaders(nextHeaders);
-        setCatalog(nextCatalog);
-      }
-      setSyncMode('synced');
-      setSyncError('');
-    } catch (err: any) {
-      setSyncMode('error');
+  const handleFirestoreError = useCallback((err: any) => {
+    setSyncMode('error');
+    if (err?.isQuota || isQuotaError(err?.status || 0, err?.message || '')) {
+      quotaBackoffUntilRef.current = Date.now() + QUOTA_BACKOFF_MS;
+      setSyncError(
+        'מכסת הקריאות היומית של Firestore הסתיימה (מתאפסת ב-10:00 בבוקר שעון ישראל). הרענון האוטומטי הושהה אוטומטית — הרשימה השמורה מוצגת מהמטמון.'
+      );
+    } else {
       setSyncError(err?.message || 'שגיאת סנכרון מול Firestore');
     }
-  }, [hasCloudConfig, projectId, apiKey, normalizedGroupCode]);
+  }, []);
 
-  // Initial load + 4s live polling when synced with Firestore
+  /**
+   * Pulls shopping items (lightweight). Only fetches catalog/headers when `includeCatalog` is true
+   * (initial load + manual refresh button) so Firestore reads stay tiny (< 2% of free tier).
+   */
+  const pullFromFirestore = useCallback(
+    async ({ includeCatalog = false, force = false } = {}) => {
+      if (!hasCloudConfig || pendingWritesRef.current > 0) return;
+      if (!force && Date.now() < quotaBackoffUntilRef.current) return;
+      if (!force && document.hidden) return;
+
+      try {
+        const itemsPromise = fsListCollection(
+          projectId,
+          apiKey,
+          `groups/${encodeURIComponent(normalizedGroupCode)}/items`
+        );
+        const catPromise = includeCatalog
+          ? fsListCollection(
+              projectId,
+              apiKey,
+              `groups/${encodeURIComponent(normalizedGroupCode)}/catalog`
+            )
+          : Promise.resolve(null);
+
+        const [itemDocs, catDocs] = await Promise.all([itemsPromise, catPromise]);
+        lastItemsFetchRef.current = Date.now();
+        quotaBackoffUntilRef.current = 0;
+
+        const nextItems = itemDocs
+          .map((d) => decodeShoppingItem(d, normalizedGroupCode))
+          .filter((x): x is ShoppingItem => x !== null);
+
+        let nextHeaders = headersRef.current;
+        let nextCatalog = catalogRef.current;
+
+        if (catDocs) {
+          const parsedHeaders: ListHeader[] = [];
+          const parsedCatalog: CatalogItem[] = [];
+          for (const d of catDocs) {
+            const rawId = docIdFromName(d.name);
+            const isHeader =
+              rawId.startsWith(HEADER_DOC_PREFIX) ||
+              getStr(d.fields, 'docType') === HEADER_DOC_TYPE;
+            if (isHeader) {
+              const h = decodeHeader(d, normalizedGroupCode);
+              if (h) parsedHeaders.push(h);
+            } else {
+              const c = decodeCatalog(d, normalizedGroupCode);
+              if (c) parsedCatalog.push(c);
+            }
+          }
+          nextHeaders = parsedHeaders;
+          nextCatalog = parsedCatalog;
+        }
+
+        if (pendingWritesRef.current === 0) {
+          setItems(nextItems);
+          if (catDocs) {
+            setHeaders(nextHeaders);
+            setCatalog(nextCatalog);
+          }
+          saveBrowserCache(normalizedGroupCode, nextItems, nextHeaders, nextCatalog);
+        }
+        setSyncMode('synced');
+        setSyncError('');
+      } catch (err: any) {
+        handleFirestoreError(err);
+      }
+    },
+    [hasCloudConfig, projectId, apiKey, normalizedGroupCode, handleFirestoreError]
+  );
+
+  // Initial load on config change (fetches items + catalog once, hydrating from cache first)
   useEffect(() => {
     let cancelled = false;
+    quotaBackoffUntilRef.current = 0;
+
     if (!hasCloudConfig) {
       setSyncMode('local');
       setSyncError('');
@@ -331,15 +465,43 @@ export function useShoppingList(firebaseSettings: DashboardSettings['firebase'] 
       };
     }
 
+    // Hydrate immediately from browser cache so items are visible even during quota pause/offline
+    const cached = loadBrowserCache(normalizedGroupCode);
+    if (cached) {
+      setItems(cached.items);
+      setHeaders(cached.headers);
+      setCatalog(cached.catalog);
+    }
+
     setSyncMode('connecting');
     setSyncError('');
-    pullFromFirestore();
-    const timer = setInterval(pullFromFirestore, 4000);
+    pullFromFirestore({ includeCatalog: true, force: true });
+
     return () => {
       cancelled = true;
-      clearInterval(timer);
     };
-  }, [hasCloudConfig, pullFromFirestore]);
+  }, [hasCloudConfig, normalizedGroupCode, pullFromFirestore]);
+
+  // Refresh items once when user switches onto the Shopping tab (if > 15s since last pull)
+  useEffect(() => {
+    if (!hasCloudConfig || !isShoppingTab || isScreensaver) return;
+    if (Date.now() - lastItemsFetchRef.current >= TAB_SWITCH_MIN_GAP_MS) {
+      pullFromFirestore({ includeCatalog: false, force: false });
+    }
+  }, [hasCloudConfig, isShoppingTab, isScreensaver, pullFromFirestore]);
+
+  // Quota-safe adaptive polling:
+  // - 0 polling while screensaver is active
+  // - 60s items-only while on Shopping tab
+  // - 15m items-only while on other tabs
+  useEffect(() => {
+    if (!hasCloudConfig || isScreensaver) return;
+    const intervalMs = isShoppingTab ? ACTIVE_TAB_POLL_MS : BACKGROUND_POLL_MS;
+    const timer = setInterval(() => {
+      pullFromFirestore({ includeCatalog: false, force: false });
+    }, intervalMs);
+    return () => clearInterval(timer);
+  }, [hasCloudConfig, isShoppingTab, isScreensaver, pullFromFirestore]);
 
   const runCloudWrite = useCallback(
     (fn: () => Promise<void>) => {
@@ -347,14 +509,13 @@ export function useShoppingList(firebaseSettings: DashboardSettings['firebase'] 
       pendingWritesRef.current += 1;
       fn()
         .catch((err) => {
-          setSyncMode('error');
-          setSyncError(err?.message || 'שגיאת שמירה ב-Firestore');
+          handleFirestoreError(err);
         })
         .finally(() => {
           pendingWritesRef.current = Math.max(0, pendingWritesRef.current - 1);
         });
     },
-    [hasCloudConfig]
+    [hasCloudConfig, handleFirestoreError]
   );
 
   // Automatic 6-hour DEFERRED return & 24-hour PURCHASED clear
@@ -405,13 +566,11 @@ export function useShoppingList(firebaseSettings: DashboardSettings['firebase'] 
 
       if (changed) {
         setItems(updatedList);
-        if (!hasCloudConfig) {
-          persistLocal(updatedList, headersRef.current, catalogRef.current);
-        }
+        persistLocal(updatedList, headersRef.current, catalogRef.current);
       }
     };
 
-    const interval = setInterval(checkTimers, 30_000);
+    const interval = setInterval(checkTimers, 60_000);
     return () => clearInterval(interval);
   }, [hasCloudConfig, projectId, apiKey, normalizedGroupCode, persistLocal, runCloudWrite]);
 
@@ -499,6 +658,7 @@ export function useShoppingList(firebaseSettings: DashboardSettings['firebase'] 
       const nextItems = [...itemsRef.current, newItem];
       setItems(nextItems);
       itemsRef.current = nextItems;
+      persistLocal(nextItems, headersRef.current, catalogRef.current);
 
       if (hasCloudConfig) {
         runCloudWrite(() =>
@@ -509,8 +669,6 @@ export function useShoppingList(firebaseSettings: DashboardSettings['firebase'] 
             encodeShoppingItem(newItem)
           )
         );
-      } else {
-        persistLocal(nextItems, headersRef.current, catalogRef.current);
       }
     },
     [hasCloudConfig, normalizedGroupCode, projectId, apiKey, persistLocal, runCloudWrite, upsertCatalogEntry]
@@ -564,6 +722,7 @@ export function useShoppingList(firebaseSettings: DashboardSettings['firebase'] 
       const nextItems = itemsRef.current.map((i) => (i.id === updated.id ? updated : i));
       setItems(nextItems);
       itemsRef.current = nextItems;
+      persistLocal(nextItems, headersRef.current, catalogRef.current);
 
       if (hasCloudConfig) {
         runCloudWrite(() =>
@@ -574,8 +733,6 @@ export function useShoppingList(firebaseSettings: DashboardSettings['firebase'] 
             encodeShoppingItem(updated)
           )
         );
-      } else {
-        persistLocal(nextItems, headersRef.current, catalogRef.current);
       }
     },
     [hasCloudConfig, normalizedGroupCode, projectId, apiKey, persistLocal, runCloudWrite]
@@ -593,6 +750,7 @@ export function useShoppingList(firebaseSettings: DashboardSettings['firebase'] 
     const nextItems = itemsRef.current.map((i) => (i.id === restored.id ? restored : i));
     setItems(nextItems);
     itemsRef.current = nextItems;
+    persistLocal(nextItems, headersRef.current, catalogRef.current);
 
     if (hasCloudConfig) {
       runCloudWrite(() =>
@@ -603,8 +761,6 @@ export function useShoppingList(firebaseSettings: DashboardSettings['firebase'] 
           encodeShoppingItem(restored)
         )
       );
-    } else {
-      persistLocal(nextItems, headersRef.current, catalogRef.current);
     }
   }, [undoAction, hasCloudConfig, normalizedGroupCode, projectId, apiKey, persistLocal, runCloudWrite]);
 
@@ -613,6 +769,7 @@ export function useShoppingList(firebaseSettings: DashboardSettings['firebase'] 
       const nextItems = itemsRef.current.filter((i) => i.id !== itemId);
       setItems(nextItems);
       itemsRef.current = nextItems;
+      persistLocal(nextItems, headersRef.current, catalogRef.current);
 
       if (hasCloudConfig) {
         runCloudWrite(() =>
@@ -622,8 +779,6 @@ export function useShoppingList(firebaseSettings: DashboardSettings['firebase'] 
             `groups/${encodeURIComponent(normalizedGroupCode)}/items/${encodeURIComponent(itemId)}`
           )
         );
-      } else {
-        persistLocal(nextItems, headersRef.current, catalogRef.current);
       }
     },
     [hasCloudConfig, normalizedGroupCode, projectId, apiKey, persistLocal, runCloudWrite]
@@ -635,6 +790,7 @@ export function useShoppingList(firebaseSettings: DashboardSettings['firebase'] 
     const nextItems = itemsRef.current.filter((i) => i.status !== 'PURCHASED');
     setItems(nextItems);
     itemsRef.current = nextItems;
+    persistLocal(nextItems, headersRef.current, catalogRef.current);
 
     if (hasCloudConfig) {
       purchased.forEach((item) => {
@@ -646,8 +802,6 @@ export function useShoppingList(firebaseSettings: DashboardSettings['firebase'] 
           )
         );
       });
-    } else {
-      persistLocal(nextItems, headersRef.current, catalogRef.current);
     }
   }, [hasCloudConfig, normalizedGroupCode, projectId, apiKey, persistLocal, runCloudWrite]);
 
@@ -672,6 +826,7 @@ export function useShoppingList(firebaseSettings: DashboardSettings['firebase'] 
       const nextHeaders = [...headersRef.current, header];
       setHeaders(nextHeaders);
       headersRef.current = nextHeaders;
+      persistLocal(itemsRef.current, nextHeaders, catalogRef.current);
 
       if (hasCloudConfig) {
         runCloudWrite(() =>
@@ -682,8 +837,6 @@ export function useShoppingList(firebaseSettings: DashboardSettings['firebase'] 
             encodeListHeader(header)
           )
         );
-      } else {
-        persistLocal(itemsRef.current, nextHeaders, catalogRef.current);
       }
     },
     [hasCloudConfig, normalizedGroupCode, projectId, apiKey, persistLocal, runCloudWrite]
@@ -699,6 +852,7 @@ export function useShoppingList(firebaseSettings: DashboardSettings['firebase'] 
       headersRef.current = nextHeaders;
       setItems(nextItems);
       itemsRef.current = nextItems;
+      persistLocal(nextItems, nextHeaders, catalogRef.current);
 
       if (hasCloudConfig) {
         runCloudWrite(() =>
@@ -710,12 +864,15 @@ export function useShoppingList(firebaseSettings: DashboardSettings['firebase'] 
             )}`
           )
         );
-      } else {
-        persistLocal(nextItems, nextHeaders, catalogRef.current);
       }
     },
     [hasCloudConfig, normalizedGroupCode, projectId, apiKey, persistLocal, runCloudWrite]
   );
+
+  const refreshNow = useCallback(() => {
+    quotaBackoffUntilRef.current = 0;
+    return pullFromFirestore({ includeCatalog: true, force: true });
+  }, [pullFromFirestore]);
 
   return {
     items,
@@ -724,7 +881,7 @@ export function useShoppingList(firebaseSettings: DashboardSettings['firebase'] 
     syncMode,
     syncError,
     groupCode: normalizedGroupCode,
-    refreshNow: pullFromFirestore,
+    refreshNow,
     undoAction,
     dismissUndo: () => setUndoAction(null),
     undoLastAction,

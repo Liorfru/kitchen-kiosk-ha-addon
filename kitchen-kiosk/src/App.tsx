@@ -73,8 +73,11 @@ export default function App() {
     }
   };
 
-  // Shopping list (synced with Liorfru/shopping-list-android Firestore schema)
-  const shopping = useShoppingList(settings?.firebase);
+  // Shopping list (synced with Liorfru/shopping-list-android Firestore schema, quota-safe polling)
+  const shopping = useShoppingList(settings?.firebase, {
+    isShoppingTab: activeTab === 'shopping',
+    isScreensaver: screensaverActive
+  });
 
   const loadHaStates = useCallback(async () => {
     try {
