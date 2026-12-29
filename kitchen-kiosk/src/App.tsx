@@ -385,6 +385,18 @@ export default function App() {
             <HomeOverview
               haMode={haMode}
               haEntities={haEntities}
+              selectedEntities={settings?.ha.selectedEntities || []}
+              onSaveSelectedEntities={async (nextIds) => {
+                if (!settings) return;
+                const next = { ...settings, ha: { ...settings.ha, selectedEntities: nextIds } };
+                setSettings(next);
+                try {
+                  const saved = await api.saveSettings({ ha: next.ha });
+                  setSettings(saved);
+                } catch {
+                  // ignore
+                }
+              }}
               onCallHa={handleCallHa}
               weather={weather}
               recipes={recipes}
@@ -472,6 +484,7 @@ export default function App() {
           {activeTab === 'settings' && settings && (
             <SettingsView
               settings={settings}
+              haEntities={haEntities}
               shoppingSyncMode={shopping.syncMode}
               shoppingSyncError={shopping.syncError}
               shoppingActiveCount={activeShoppingCount}

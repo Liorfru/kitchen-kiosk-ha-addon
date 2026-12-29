@@ -13,13 +13,15 @@ import {
   Tablet,
   XCircle
 } from 'lucide-react';
-import type { DashboardSettings } from '../types';
+import type { DashboardSettings, HaEntity } from '../types';
 import { api } from '../lib/api';
 import { normalizeGroupCode } from '../lib/shoppingLogic';
 import type { SyncMode } from '../lib/useShoppingList';
+import { EntityPicker } from './EntityPicker';
 
 interface SettingsViewProps {
   settings: DashboardSettings;
+  haEntities: HaEntity[];
   shoppingSyncMode: SyncMode;
   shoppingSyncError: string;
   shoppingActiveCount: number;
@@ -37,6 +39,7 @@ const QUICK_CITIES = [
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
+  haEntities,
   shoppingSyncMode,
   shoppingSyncError,
   shoppingActiveCount,
@@ -330,6 +333,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </span>
             )}
           </div>
+        </section>
+
+        {/* 1b. Main Page Entity Picker */}
+        <section className="bg-kiosk-surface border border-kiosk-border rounded-2xl p-5 space-y-4">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <h2 className="text-lg font-bold">
+              בחירת אביזרים לדף הראשי · Main Page Entities
+            </h2>
+            <span className="text-xs text-slate-400">
+              תאורה, מתגים, מיזוג, תריסים, תרחישים וחיישנים
+            </span>
+          </div>
+          <EntityPicker
+            entities={haEntities}
+            selectedIds={form.ha.selectedEntities || []}
+            onChange={(nextIds) => {
+              const nextForm: DashboardSettings = {
+                ...form,
+                ha: { ...form.ha, selectedEntities: nextIds }
+              };
+              setForm(nextForm);
+              persistSettings(nextForm, `✓ עודכנו ${nextIds.length} אביזרים לדף הראשי!`);
+            }}
+          />
         </section>
 
         {/* 2. Shopping List Sync (Liorfru/shopping-list-android) */}

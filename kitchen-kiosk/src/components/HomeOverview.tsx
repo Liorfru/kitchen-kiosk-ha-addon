@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Calendar,
   ChefHat,
@@ -8,12 +8,14 @@ import {
   Minus,
   Plus,
   ShoppingCart,
+  SlidersHorizontal,
   Snowflake,
   Sparkles,
   StickyNote,
   Thermometer,
   Timer,
-  Wind
+  Wind,
+  X
 } from 'lucide-react';
 import type {
   FamilyNote,
@@ -25,10 +27,13 @@ import type {
   WeatherData
 } from '../types';
 import { WeatherIcon } from './WeatherIcon';
+import { EntityPicker } from './EntityPicker';
 
 interface HomeOverviewProps {
   haMode: string;
   haEntities: HaEntity[];
+  selectedEntities: string[];
+  onSaveSelectedEntities: (nextIds: string[]) => void;
   onCallHa: (domain: string, service: string, payload: Record<string, any>) => void;
   weather: WeatherData | null;
   recipes: Recipe[];
@@ -43,9 +48,13 @@ interface HomeOverviewProps {
   onStartQuickTimer: (label: string, seconds: number) => void;
 }
 
+const TILE_DOMAINS = new Set(['light', 'switch', 'fan', 'cover', 'input_boolean', 'lock', 'media_player']);
+
 export const HomeOverview: React.FC<HomeOverviewProps> = ({
   haMode,
   haEntities,
+  selectedEntities,
+  onSaveSelectedEntities,
   onCallHa,
   weather,
   recipes,
@@ -59,15 +68,57 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
   onNavigate,
   onStartQuickTimer
 }) => {
-  const lights = haEntities.filter((e) => e.entity_id.startsWith('light.')).slice(0, 6);
-  const switches = haEntities.filter((e) => e.entity_id.startsWith('switch.')).slice(0, 2);
-  const climates = haEntities.filter((e) => e.entity_id.startsWith('climate.')).slice(0, 2);
-  const scenes = haEntities.filter((e) => e.entity_id.startsWith('scene.')).slice(0, 3);
-  const sensors = haEntities
-    .filter(
-      (e) => e.entity_id.startsWith('sensor.') || e.entity_id.startsWith('binary_sensor.')
-    )
-    .slice(0, 4);
+  const [showCustomize, setShowCustomize] = useState(false);
+
+  const entityById = new Map(haEntities.map((e) => [e.entity_id, e]));
+  const hasCustomSelection = selectedEntities.length > 0;
+  const chosenEntities = hasCustomSelection
+    ? selectedEntities.map((id) => entityById.get(id)).filter((e): e is HaEntity => Boolean(e))
+    : [];
+
+  const quickTiles = hasCustomSelection
+    ? chosenEntities.filter((e) => TILE_DOMAINS.has(e.entity_id.split('.')[0]))
+    : [
+        ...haEntities.filter((e) => e.entity_id.startsWith('light.')).slice(0, 4),
+        ...haEntities.filter((e) => e.entity_id.startsWith('switch.')).slice(0, 2)
+      ].slice(0, 6);
+
+  const customClimates = chosenEntities.filter((e) => e.entity_id.startsWith('climate.'));
+  const climates =
+    customClimates.length > 0
+      ? customClimates
+      : haEntities.filter((e) => e.entity_id.startsWith('climate.')).slice(0, 1);
+
+  const customScenes = chosenEntities.filter(
+    (e) => e.entity_id.startsWith('scene.') || e.entity_id.startsWith('script.')
+  );
+  const scenes = hasCustomSelection
+    ? customScenes
+    : haEntities.filter((e) => e.entity_id.startsWith('scene.')).slice(0, 3);
+
+  const customSensors = chosenEntities.filter(
+    (e) => e.entity_id.startsWith('sensor.') || e.entity_id.startsWith('binary_sensor.')
+  );
+  const sensors = hasCustomSelection
+    ? customSensors
+    : haEntities
+        .filter((e) => e.entity_id.startsWith('sensor.') || e.entity_id.startsWith('binary_sensor.'))
+        .slice(0, 4);
+
+  const handleTilePress = (entity: HaEntity) => {
+    const domain = entity.entity_id.split('.')[0];
+    if (domain === 'cover') {
+      const svc = entity.state === 'open' ? 'close_cover' : 'open_cover';
+      onCallHa('cover', svc, { entity_id: entity.entity_id });
+    } else if (domain === 'lock') {
+      const svc = entity.state === 'locked' ? 'unlock' : 'lock';
+      onCallHa('lock', svc, { entity_id: entity.entity_id });
+    } else if (domain === 'media_player') {
+      onCallHa('media_player', 'media_play_pause', { entity_id: entity.entity_id });
+    } else {
+      onCallHa(domain, 'toggle', { entity_id: entity.entity_id });
+    }
+  };
 
   const activeShopping = shoppingItems.filter((i) => i.status === 'ACTIVE');
   const todayStr = new Date().toISOString().slice(0, 10);
@@ -113,29 +164,42 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                 </span>
               )}
             </div>
-            <button
-              onClick={() => onNavigate('smarthome')}
-              className="text-sm text-teal-400 hover:text-teal-300 font-medium px-3 py-1.5 rounded-lg bg-teal-500/10"
-            >
-              כל הבית ←
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setShowCustomize(true)}
+                className="text-sm text-amber-300 hover:text-amber-200 font-medium px-3 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-center gap-1.5"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>בחר אביזרים</span>
+              </button>
+              <button
+                onClick={() => onNavigate('smarthome')}
+                className="text-sm text-teal-400 hover:text-teal-300 font-medium px-3 py-1.5 rounded-lg bg-teal-500/10"
+              >
+                כל הבית ←
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-            {[...lights, ...switches].slice(0, 6).map((entity) => {
-              const isOn = entity.state === 'on';
+            {quickTiles.map((entity) => {
               const domain = entity.entity_id.split('.')[0];
+              const isOn =
+                entity.state === 'on' ||
+                entity.state === 'open' ||
+                entity.state === 'playing' ||
+                entity.state === 'unlocked';
               const name = entity.attributes?.friendly_name || entity.entity_id;
               const pct =
                 domain === 'light' && typeof entity.attributes?.brightness === 'number'
                   ? Math.round((entity.attributes.brightness / 255) * 100)
-                  : null;
+                  : domain === 'cover' && typeof entity.attributes?.current_position === 'number'
+                    ? entity.attributes.current_position
+                    : null;
               return (
                 <button
                   key={entity.entity_id}
-                  onClick={() =>
-                    onCallHa(domain, 'toggle', { entity_id: entity.entity_id })
-                  }
+                  onClick={() => handleTilePress(entity)}
                   className={`min-h-[82px] rounded-xl p-3.5 text-left border transition-colors flex flex-col justify-between ${
                     isOn
                       ? 'bg-amber-500/15 border-amber-400/50 text-amber-50'
@@ -148,8 +212,8 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                         isOn ? 'bg-amber-400' : 'bg-slate-600'
                       }`}
                     />
-                    <span className="text-xs font-mono opacity-80">
-                      {isOn ? (pct !== null ? `${pct}%` : 'ON') : 'OFF'}
+                    <span className="text-xs font-mono opacity-80 uppercase">
+                      {pct !== null && isOn ? `${pct}%` : entity.state}
                     </span>
                   </div>
                   <div className="text-sm font-semibold leading-snug line-clamp-2 mt-2">
@@ -158,23 +222,34 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                 </button>
               );
             })}
+            {quickTiles.length === 0 && (
+              <button
+                onClick={() => setShowCustomize(true)}
+                className="col-span-full py-6 rounded-xl border border-dashed border-kiosk-border text-sm text-slate-400 hover:text-amber-300"
+              >
+                לחץ על &ldquo;בחר אביזרים&rdquo; כדי לבחור תאורה, מתגים או תריסים לדף הראשי
+              </button>
+            )}
           </div>
 
-          {/* Scenes Strip */}
+          {/* Scenes / Scripts Strip */}
           {scenes.length > 0 && (
             <div className="flex flex-wrap gap-2.5 pt-1 border-t border-kiosk-border/70">
-              {scenes.map((scene) => (
-                <button
-                  key={scene.entity_id}
-                  onClick={() =>
-                    onCallHa('scene', 'turn_on', { entity_id: scene.entity_id })
-                  }
-                  className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-kiosk-card hover:bg-kiosk-cardHover border border-kiosk-border text-sm font-medium text-slate-200 active:scale-[0.98]"
-                >
-                  <Sparkles className="w-4 h-4 text-amber-400" />
-                  <span>{scene.attributes?.friendly_name || scene.entity_id}</span>
-                </button>
-              ))}
+              {scenes.map((scene) => {
+                const domain = scene.entity_id.split('.')[0];
+                return (
+                  <button
+                    key={scene.entity_id}
+                    onClick={() =>
+                      onCallHa(domain, 'turn_on', { entity_id: scene.entity_id })
+                    }
+                    className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-kiosk-card hover:bg-kiosk-cardHover border border-kiosk-border text-sm font-medium text-slate-200 active:scale-[0.98]"
+                  >
+                    <Sparkles className="w-4 h-4 text-amber-400" />
+                    <span>{scene.attributes?.friendly_name || scene.entity_id}</span>
+                  </button>
+                );
+              })}
             </div>
           )}
         </section>
@@ -473,7 +548,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
 
           {sensors.length > 0 && (
             <div className="pt-2 border-t border-kiosk-border/70 flex flex-wrap gap-1.5">
-              {sensors.slice(0, 2).map((s) => (
+              {sensors.map((s) => (
                 <span
                   key={s.entity_id}
                   className="text-xs px-2 py-1 rounded-lg bg-kiosk-card text-slate-300 border border-kiosk-border"
@@ -489,6 +564,42 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
           )}
         </section>
       </div>
+
+      {/* Main Page Entity Picker Modal */}
+      {showCustomize && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <div className="bg-kiosk-surface border border-kiosk-border rounded-3xl max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+            <div
+              dir="rtl"
+              className="px-6 py-4 border-b border-kiosk-border flex items-center justify-between shrink-0"
+            >
+              <div>
+                <h2 className="text-xl font-bold flex items-center gap-2">
+                  <SlidersHorizontal className="w-5 h-5 text-amber-400" />
+                  <span>בחירת אביזרים לדף הראשי</span>
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  כל שינוי נשמר אוטומטית ומופיע מיד בדף הראשי
+                </p>
+              </div>
+              <button
+                onClick={() => setShowCustomize(false)}
+                className="px-4 py-2 rounded-xl bg-amber-500 text-slate-950 font-bold text-sm flex items-center gap-1.5"
+              >
+                <X className="w-4 h-4" />
+                <span>סיום</span>
+              </button>
+            </div>
+            <div className="p-5 overflow-y-auto">
+              <EntityPicker
+                entities={haEntities}
+                selectedIds={selectedEntities}
+                onChange={onSaveSelectedEntities}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
