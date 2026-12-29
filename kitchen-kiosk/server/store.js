@@ -278,6 +278,17 @@ function applyHaAddonOptions(store) {
   const opts = loadHaAddonOptions();
   if (!opts) return store;
 
+  // Only re-apply HA Add-on options.json when it actually changed since last boot,
+  // so in-app Settings edits (e.g. changing weather city or group code) are never overwritten on restart.
+  const optsHash = crypto
+    .createHash('sha256')
+    .update(JSON.stringify(opts))
+    .digest('hex');
+
+  if (store._lastAddonOptionsHash === optsHash) {
+    return store;
+  }
+
   if (typeof opts.shopping_group_code === 'string' && opts.shopping_group_code.trim()) {
     store.settings.firebase.groupCode = opts.shopping_group_code.trim().toUpperCase();
   }
@@ -299,6 +310,7 @@ function applyHaAddonOptions(store) {
   if (typeof opts.screensaver_idle_minutes === 'number' && opts.screensaver_idle_minutes >= 1) {
     store.settings.screensaver.idleMinutes = opts.screensaver_idle_minutes;
   }
+  store._lastAddonOptionsHash = optsHash;
   return store;
 }
 

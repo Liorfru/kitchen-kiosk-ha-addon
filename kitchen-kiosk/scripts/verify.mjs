@@ -108,6 +108,16 @@ try {
   assert.equal(qr.url, `http://homeassistant.local:${PORT}/quick-add`);
   assert.ok(qr.qrDataUrl.startsWith('data:image/png;base64,'));
 
+  // Check Hebrew & English weather city search
+  const heCity = await (
+    await fetch(`http://127.0.0.1:${PORT}/api/weather/search?q=${encodeURIComponent('חיפה')}`)
+  ).json();
+  assert.ok(heCity.results.length > 0, 'Should find Hebrew city חיפה');
+  const enCity = await (
+    await fetch(`http://127.0.0.1:${PORT}/api/weather/search?q=${encodeURIComponent('Ra\'anana')}`)
+  ).json();
+  assert.ok(enCity.results.length > 0, 'Should find English city Ra\'anana');
+
   console.log('ALL HOME ASSISTANT ADD-ON VERIFICATION CHECKS PASSED!');
 } finally {
   proc.kill('SIGTERM');

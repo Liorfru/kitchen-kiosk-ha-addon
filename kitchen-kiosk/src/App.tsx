@@ -472,6 +472,9 @@ export default function App() {
           {activeTab === 'settings' && settings && (
             <SettingsView
               settings={settings}
+              shoppingSyncMode={shopping.syncMode}
+              shoppingSyncError={shopping.syncError}
+              shoppingActiveCount={activeShoppingCount}
               onSaved={(next) => {
                 setSettings(next);
                 loadHaStates();
