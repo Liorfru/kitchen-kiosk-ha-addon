@@ -30,18 +30,18 @@ import type {
   WidgetId,
   WidgetLayoutItem
 } from '../types';
-import { YouTubeMusicCard } from './YouTubeMusicCard';
+import { MusicMiniWidget } from './MusicMiniWidget';
 
 export const DEFAULT_WIDGETS: WidgetLayoutItem[] = [
-  { id: 'music', colSpan: 7, rowSpan: 2, visible: true },
-  { id: 'shopping', colSpan: 5, rowSpan: 2, visible: true },
+  { id: 'music', colSpan: 5, rowSpan: 1, visible: true },
+  { id: 'shopping', colSpan: 7, rowSpan: 2, visible: true },
   { id: 'recipes', colSpan: 5, rowSpan: 2, visible: true },
   { id: 'calendar', colSpan: 4, rowSpan: 2, visible: true },
   { id: 'climate', colSpan: 3, rowSpan: 2, visible: true }
 ];
 
 const WIDGET_LABELS: Record<WidgetId, string> = {
-  music: 'YouTube Music',
+  music: 'שלט מוזיקה',
   shopping: 'רשימת קניות',
   recipes: 'מתכונים',
   calendar: 'יומן ופתקים',
@@ -221,15 +221,12 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
   const renderWidgetBody = (id: WidgetId) => {
     if (id === 'music') {
       return (
-        <YouTubeMusicCard
-          haMode={haMode}
+        <MusicMiniWidget
           speakers={speakers}
           defaultSpeakerId={defaultSpeakerId}
-          googleAccount={googleAccount}
           onSelectDefaultSpeaker={onSelectDefaultSpeaker}
           onCallHa={onCallHa}
-          onStatesUpdated={onStatesUpdated}
-          onOpenSettings={() => onNavigate('settings')}
+          onOpenMusicPage={() => onNavigate('music')}
         />
       );
     }

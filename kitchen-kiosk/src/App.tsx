@@ -36,6 +36,7 @@ import { useShoppingList } from './lib/useShoppingList';
 import { formatCountdown, playKitchenChime } from './lib/kitchenUtils';
 import { WeatherIcon } from './components/WeatherIcon';
 import { DEFAULT_WIDGETS, HomeOverview } from './components/HomeOverview';
+import { MusicPageView } from './components/MusicPageView';
 import { SmartHomeView } from './components/SmartHomeView';
 import { ShoppingListView } from './components/ShoppingListView';
 import { RecipesView } from './components/RecipesView';
@@ -308,6 +309,7 @@ export default function App() {
     badge?: number;
   }> = [
     { id: 'home', label: 'ראשי', icon: LayoutDashboard },
+    { id: 'music', label: 'מוזיקה', icon: Music },
     { id: 'recipes', label: 'מתכונים', icon: ChefHat, badge: recipes.length },
     { id: 'shopping', label: 'קניות', icon: ShoppingCart, badge: activeShoppingCount },
     { id: 'smarthome', label: 'בית חכם', icon: Home },
@@ -399,9 +401,9 @@ export default function App() {
             {topBarSpeaker && (
               <div className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-kiosk-card border border-kiosk-border shrink-0">
                 <button
-                  onClick={() => setActiveTab('home')}
+                  onClick={() => setActiveTab('music')}
                   className="flex items-center gap-1.5 pl-1 pr-1.5 text-xs text-slate-200 hover:text-rose-300 max-w-[140px]"
-                  title="פתח נגן מוזיקה"
+                  title="פתח עמוד מוזיקה"
                 >
                   <Music
                     className={`w-3.5 h-3.5 shrink-0 ${
@@ -541,6 +543,39 @@ export default function App() {
               events={localEvents}
               onNavigate={setActiveTab}
               onStartQuickTimer={addTimer}
+            />
+          )}
+
+          {activeTab === 'music' && (
+            <MusicPageView
+              haMode={haMode}
+              speakers={
+                (settings?.ha.selectedEntities || []).some((id) =>
+                  id.startsWith('media_player.')
+                )
+                  ? haEntities.filter(
+                      (e) =>
+                        e.entity_id.startsWith('media_player.') &&
+                        (settings?.ha.selectedEntities || []).includes(e.entity_id)
+                    )
+                  : allSpeakers
+              }
+              defaultSpeakerId={settings?.music?.defaultSpeaker || ''}
+              googleAccount={googleAccount}
+              onSelectDefaultSpeaker={async (entityId) => {
+                if (!settings) return;
+                const next = { ...settings, music: { defaultSpeaker: entityId } };
+                setSettings(next);
+                try {
+                  const saved = await api.saveSettings({ music: { defaultSpeaker: entityId } });
+                  setSettings(saved);
+                } catch {
+                  // ignore
+                }
+              }}
+              onCallHa={handleCallHa}
+              onStatesUpdated={(states) => setHaEntities(states)}
+              onOpenSettings={() => setActiveTab('settings')}
             />
           )}
 

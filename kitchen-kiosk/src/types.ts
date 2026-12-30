@@ -1,4 +1,12 @@
-export type NavTab = 'home' | 'recipes' | 'shopping' | 'smarthome' | 'kitchen' | 'calendar' | 'settings';
+export type NavTab =
+  | 'home'
+  | 'music'
+  | 'recipes'
+  | 'shopping'
+  | 'smarthome'
+  | 'kitchen'
+  | 'calendar'
+  | 'settings';
 
 export interface DashboardSettings {
   kiosk: {
