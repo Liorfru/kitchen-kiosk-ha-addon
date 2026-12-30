@@ -331,6 +331,10 @@ export default function App() {
     null;
   const topSpeakerPlaying = topBarSpeaker?.state === 'playing';
   const topSpeakerMuted = Boolean(topBarSpeaker?.attributes?.is_volume_muted);
+  const topSpeakerVolume =
+    typeof topBarSpeaker?.attributes?.volume_level === 'number'
+      ? topBarSpeaker.attributes.volume_level
+      : 0.45;
   const topTrackTitle =
     topBarSpeaker?.attributes?.media_title ||
     topBarSpeaker?.attributes?.friendly_name?.split('·')[0]?.trim() ||
@@ -486,12 +490,31 @@ export default function App() {
                   className="p-1.5 rounded-full hover:bg-kiosk-surface text-slate-300"
                   title="השתק"
                 >
-                  {topSpeakerMuted ? (
+                  {topSpeakerMuted || topSpeakerVolume === 0 ? (
                     <VolumeX className="w-3.5 h-3.5 text-rose-400" />
                   ) : (
                     <Volume2 className="w-3.5 h-3.5" />
                   )}
                 </button>
+                <div className="flex items-center gap-1.5 pr-1">
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={topSpeakerMuted ? 0 : Math.round(topSpeakerVolume * 100)}
+                    onChange={(e) =>
+                      handleCallHa('media_player', 'volume_set', {
+                        entity_id: topBarSpeaker.entity_id,
+                        volume_level: Number(e.target.value) / 100
+                      })
+                    }
+                    aria-label="עוצמת שמע"
+                    className="kiosk-slider w-20 sm:w-24"
+                  />
+                  <span className="text-[11px] font-mono text-slate-400 w-8 text-right">
+                    {topSpeakerMuted ? '0%' : `${Math.round(topSpeakerVolume * 100)}%`}
+                  </span>
+                </div>
               </div>
             )}
 
@@ -694,6 +717,7 @@ export default function App() {
         <ScreensaverOverlay
           now={now}
           weather={weather}
+          notes={notes}
           dimLevel={settings?.screensaver.dimLevel ?? 0.92}
           nextEventTitle={nextEventTitle}
           onWake={() => {
