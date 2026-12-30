@@ -61,7 +61,9 @@ export const KitchenToolsView: React.FC<KitchenToolsViewProps> = ({
 }) => {
   const [customLabel, setCustomLabel] = useState('');
   const [customMin, setCustomMin] = useState('15');
-  const [customSec, setCustomSec] = useState('0');
+  const [customSec, setCustomSec] = useState('00');
+  const [prevMin, setPrevMin] = useState('15');
+  const [prevSec, setPrevSec] = useState('00');
 
   // Converter state
   const [ovenC, setOvenC] = useState('180');
@@ -79,9 +81,17 @@ export const KitchenToolsView: React.FC<KitchenToolsViewProps> = ({
 
   const handleCreateCustom = (e: React.FormEvent) => {
     e.preventDefault();
-    const total = (parseInt(customMin || '0', 10) || 0) * 60 + (parseInt(customSec || '0', 10) || 0);
+    const mins = Math.max(0, Math.min(300, parseInt(customMin || '0', 10) || 0));
+    const secs = Math.max(0, Math.min(59, parseInt(customSec || '0', 10) || 0));
+    const total = mins * 60 + secs;
     if (total <= 0) return;
-    onAddTimer(customLabel.trim() || `טיימר ${customMin || '0'} דק׳`, total);
+    const autoLabel =
+      mins > 0 && secs > 0
+        ? `טיימר ${mins}:${String(secs).padStart(2, '0')}`
+        : mins > 0
+          ? `טיימר ${mins} דק׳`
+          : `טיימר ${secs} שנ׳`;
+    onAddTimer(customLabel.trim() || autoLabel, total);
     setCustomLabel('');
   };
 
@@ -154,24 +164,59 @@ export const KitchenToolsView: React.FC<KitchenToolsViewProps> = ({
               <div className="flex flex-col items-center">
                 <label className="text-xs text-slate-400 mb-1 whitespace-nowrap">דקות</label>
                 <input
-                  type="number"
-                  min={0}
-                  max={300}
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
                   value={customMin}
-                  onChange={(e) => setCustomMin(e.target.value)}
-                  className="w-20 bg-kiosk-bg border border-kiosk-border rounded-xl px-2.5 py-2.5 text-base text-center font-mono font-bold"
+                  placeholder={prevMin}
+                  onFocus={() => {
+                    setPrevMin(customMin || prevMin || '0');
+                    setCustomMin('');
+                  }}
+                  onBlur={() => {
+                    if (customMin.trim() === '') {
+                      setCustomMin(prevMin || '0');
+                    } else {
+                      const n = Math.max(0, Math.min(300, parseInt(customMin, 10) || 0));
+                      setCustomMin(String(n));
+                      setPrevMin(String(n));
+                    }
+                  }}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/\D/g, '').slice(0, 3);
+                    setCustomMin(digits);
+                  }}
+                  className="w-20 bg-kiosk-bg border border-kiosk-border rounded-xl px-2.5 py-2.5 text-base text-center font-mono font-bold focus:outline-none focus:border-amber-400"
                 />
               </div>
               <span className="pb-2.5 text-xl font-mono font-bold text-slate-400">:</span>
               <div className="flex flex-col items-center">
                 <label className="text-xs text-slate-400 mb-1 whitespace-nowrap">שניות</label>
                 <input
-                  type="number"
-                  min={0}
-                  max={59}
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
                   value={customSec}
-                  onChange={(e) => setCustomSec(e.target.value)}
-                  className="w-20 bg-kiosk-bg border border-kiosk-border rounded-xl px-2.5 py-2.5 text-base text-center font-mono font-bold"
+                  placeholder={prevSec}
+                  onFocus={() => {
+                    setPrevSec(customSec || prevSec || '00');
+                    setCustomSec('');
+                  }}
+                  onBlur={() => {
+                    if (customSec.trim() === '') {
+                      setCustomSec(prevSec || '00');
+                    } else {
+                      const n = Math.max(0, Math.min(59, parseInt(customSec, 10) || 0));
+                      const fmt = String(n).padStart(2, '0');
+                      setCustomSec(fmt);
+                      setPrevSec(fmt);
+                    }
+                  }}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/\D/g, '').slice(0, 2);
+                    setCustomSec(digits);
+                  }}
+                  className="w-20 bg-kiosk-bg border border-kiosk-border rounded-xl px-2.5 py-2.5 text-base text-center font-mono font-bold focus:outline-none focus:border-amber-400"
                 />
               </div>
             </div>
