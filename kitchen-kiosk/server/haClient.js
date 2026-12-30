@@ -359,9 +359,9 @@ export async function callHaService(haConfig, domain, service, payload = {}) {
   return { mode: conn.mode, states: sanitizeHaStates(states) };
 }
 
-let cachedMaInfo = { checkedAt: 0, domain: null, configEntryId: null };
+let cachedMaInfo = { checkedAt: 0, domain: null };
 
-async function detectMusicAssistant(conn) {
+export async function detectMusicAssistant(conn) {
   if (Date.now() - cachedMaInfo.checkedAt < 5 * 60_000 && cachedMaInfo.checkedAt > 0) {
     return cachedMaInfo;
   }
@@ -372,20 +372,68 @@ async function detectMusicAssistant(conn) {
       if (services.some((s) => s.domain === 'music_assistant')) domain = 'music_assistant';
       else if (services.some((s) => s.domain === 'mass')) domain = 'mass';
     }
-    let configEntryId = null;
-    if (domain) {
-      const entries = await haFetch(conn, '/api/config/config_entries/entry').catch(() => null);
-      if (Array.isArray(entries)) {
-        const match = entries.find((e) => e.domain === domain && e.state === 'loaded') ||
-          entries.find((e) => e.domain === domain);
-        if (match?.entry_id) configEntryId = match.entry_id;
-      }
-    }
-    cachedMaInfo = { checkedAt: Date.now(), domain, configEntryId };
+    cachedMaInfo = { checkedAt: Date.now(), domain };
   } catch {
-    cachedMaInfo = { checkedAt: Date.now(), domain: null, configEntryId: null };
+    cachedMaInfo = { checkedAt: Date.now(), domain: null };
   }
   return cachedMaInfo;
+}
+
+export async function getMusicStatus(haConfig) {
+  const conn = resolveHaConnection(haConfig);
+  if (conn.mode === 'demo') {
+    return {
+      mode: 'demo',
+      musicAssistantDomain: 'demo',
+      speakers: sanitizeHaStates(demoStates)
+        .filter((e) => e.entity_id.startsWith('media_player.'))
+        .map((e) => ({
+          entity_id: e.entity_id,
+          name: e.attributes?.friendly_name || e.entity_id,
+          isMusicAssistant: true,
+          state: e.state
+        }))
+    };
+  }
+  const [ma, states] = await Promise.all([
+    detectMusicAssistant(conn),
+    haFetch(conn, '/api/states').catch(() => [])
+  ]);
+  const speakers = sanitizeHaStates(states)
+    .filter((e) => e.entity_id.startsWith('media_player.'))
+    .map((e) => ({
+      entity_id: e.entity_id,
+      name: e.attributes?.friendly_name || e.entity_id,
+      isMusicAssistant: Boolean(
+        e.attributes?.mass_player_type || e.attributes?.active_queue !== undefined
+      ),
+      state: e.state
+    }));
+  return { mode: conn.mode, musicAssistantDomain: ma.domain, speakers };
+}
+
+function extractYouTubeVideoId(input = '') {
+  const m = String(input).match(
+    /(?:youtube\.com\/watch\?v=|music\.youtube\.com\/watch\?v=|youtu\.be\/)([A-Za-z0-9_-]{11})/i
+  );
+  return m ? m[1] : '';
+}
+
+function findMatchingMusicAssistantPlayer(states, selectedEntityId) {
+  const selected = states.find((s) => s.entity_id === selectedEntityId);
+  if (!selected) return selectedEntityId;
+  if (selected.attributes?.mass_player_type || selected.attributes?.active_queue !== undefined) {
+    return selectedEntityId;
+  }
+  const targetName = String(selected.attributes?.friendly_name || '').trim().toLowerCase();
+  const maMatch = states.find(
+    (s) =>
+      s.entity_id.startsWith('media_player.') &&
+      (s.attributes?.mass_player_type || s.attributes?.active_queue !== undefined) &&
+      (String(s.attributes?.friendly_name || '').trim().toLowerCase() === targetName ||
+        s.entity_id.startsWith(`${selectedEntityId}_`))
+  );
+  return maMatch ? maMatch.entity_id : selectedEntityId;
 }
 
 export async function searchYouTubeMusic(haConfig, query) {
@@ -430,18 +478,10 @@ export async function searchYouTubeMusic(haConfig, query) {
     return { engine: 'direct', results: [] };
   }
 
-  const payload = {
-    name: q,
-    limit: 8
-  };
-  if (ma.configEntryId) {
-    payload.config_entry_id = ma.configEntryId;
-  }
-
   try {
     const resp = await haFetch(conn, `/api/services/${ma.domain}/search?return_response=true`, {
       method: 'POST',
-      body: JSON.stringify(payload)
+      body: JSON.stringify({ name: q, limit: 8 })
     });
     const sr = resp?.service_response || resp || {};
     const out = [];
@@ -476,7 +516,7 @@ export async function searchYouTubeMusic(haConfig, query) {
 
 export async function playYouTubeMusic(
   haConfig,
-  { entityId, query, mediaType = '', radioMode = true }
+  { entityId, query, mediaType = '', radioMode = true, videoId = '' }
 ) {
   if (!entityId) throw new Error('יש לבחור רמקול Google לניגון');
   const mediaId = String(query || '').trim();
@@ -498,12 +538,18 @@ export async function playYouTubeMusic(
     return { mode: 'demo', engine: 'demo', states: sanitizeHaStates(demoStates) };
   }
 
+  const allStates = await haFetch(conn, '/api/states').catch(() => []);
   const ma = await detectMusicAssistant(conn);
-  let engineUsed = 'media_player';
+  const resolvedVideoId = videoId || extractYouTubeVideoId(mediaId);
+  const errors = [];
+  let played = false;
+  let engineUsed = '';
 
+  // 1. Prefer Music Assistant (supports audio-only Google Home/Nest speakers + YTM search/URLs)
   if (ma.domain) {
+    const maEntityId = findMatchingMusicAssistantPlayer(allStates, entityId);
     const maPayload = {
-      entity_id: entityId,
+      entity_id: maEntityId,
       media_id: mediaId,
       enqueue: 'replace'
     };
@@ -519,27 +565,57 @@ export async function playYouTubeMusic(
         method: 'POST',
         body: JSON.stringify(maPayload)
       });
+      played = true;
       engineUsed = ma.domain;
-    } catch {
-      // Fallback to standard HA media_player.play_media (e.g. if speaker isn't a MA player)
+    } catch (err) {
+      errors.push(`Music Assistant (${maEntityId}): ${err.message}`);
+    }
+  }
+
+  // 2. If we have a YouTube videoId (from Google Account search or pasted URL), try HA Google Cast YouTube app
+  if (!played && resolvedVideoId) {
+    try {
+      await haFetch(conn, '/api/services/media_player/play_media', {
+        method: 'POST',
+        body: JSON.stringify({
+          entity_id: entityId,
+          media_content_type: 'cast',
+          media_content_id: JSON.stringify({
+            app_name: 'youtube',
+            media_id: resolvedVideoId
+          })
+        })
+      });
+      played = true;
+      engineUsed = 'google_cast_youtube';
+    } catch (err) {
+      errors.push(`Google Cast YouTube: ${err.message}`);
+    }
+  }
+
+  // 3. Direct URL fallback for audio streams
+  if (!played && /^https?:\/\//i.test(mediaId)) {
+    try {
       await haFetch(conn, '/api/services/media_player/play_media', {
         method: 'POST',
         body: JSON.stringify({
           entity_id: entityId,
           media_content_id: mediaId,
-          media_content_type: mediaType || 'music'
+          media_content_type: 'music'
         })
       });
+      played = true;
+      engineUsed = 'media_player';
+    } catch (err) {
+      errors.push(`media_player: ${err.message}`);
     }
-  } else {
-    await haFetch(conn, '/api/services/media_player/play_media', {
-      method: 'POST',
-      body: JSON.stringify({
-        entity_id: entityId,
-        media_content_id: mediaId,
-        media_content_type: mediaType || 'music'
-      })
-    });
+  }
+
+  if (!played) {
+    const hint = !ma.domain
+      ? 'חבר חשבון Google בהגדרות (לחיפוש YouTube) או חבר את אינטגרציית Music Assistant ב-Home Assistant.'
+      : 'ודא שבחרת רמקול של Music Assistant ושה-YouTube Music provider מחובר בתוך Music Assistant.';
+    throw new Error(`${errors.join(' | ') || 'לא ניתן לנגן ברמקול'}. ${hint}`);
   }
 
   const states = await haFetch(conn, '/api/states');

@@ -8,25 +8,34 @@ import {
   Maximize2,
   Minimize2,
   Moon,
+  Music,
+  Pause,
+  Play,
   Settings,
   ShoppingCart,
-  Timer
+  SkipBack,
+  SkipForward,
+  Timer,
+  Volume2,
+  VolumeX
 } from 'lucide-react';
 import type {
   DashboardSettings,
   FamilyNote,
+  GoogleAccountState,
   HaEntity,
   KitchenTimer,
   LocalCalendarEvent,
   NavTab,
   Recipe,
-  WeatherData
+  WeatherData,
+  WidgetLayoutItem
 } from './types';
 import { api } from './lib/api';
 import { useShoppingList } from './lib/useShoppingList';
 import { formatCountdown, playKitchenChime } from './lib/kitchenUtils';
 import { WeatherIcon } from './components/WeatherIcon';
-import { HomeOverview } from './components/HomeOverview';
+import { DEFAULT_WIDGETS, HomeOverview } from './components/HomeOverview';
 import { SmartHomeView } from './components/SmartHomeView';
 import { ShoppingListView } from './components/ShoppingListView';
 import { RecipesView } from './components/RecipesView';
@@ -40,9 +49,10 @@ export default function App() {
   const [settings, setSettings] = useState<DashboardSettings | null>(null);
   const [now, setNow] = useState(() => new Date());
 
-  // Smart Home state
+  // Smart Home & Google Account state
   const [haMode, setHaMode] = useState('demo');
   const [haEntities, setHaEntities] = useState<HaEntity[]>([]);
+  const [googleAccount, setGoogleAccount] = useState<GoogleAccountState | null>(null);
 
   // Weather, Recipes, Family
   const [weather, setWeather] = useState<WeatherData | null>(null);
@@ -120,13 +130,14 @@ export default function App() {
   // Initial load
   useEffect(() => {
     api.getSettings().then(setSettings).catch(() => {});
+    api.getGoogleStatus().then(setGoogleAccount).catch(() => {});
     loadHaStates();
     loadRecipes();
     loadWeather();
     loadFamily();
   }, [loadHaStates, loadRecipes, loadWeather, loadFamily]);
 
-  // Live SSE updates (instant refresh when wife sends an Instagram Reel from her phone!)
+  // Live SSE updates (instant refresh when wife sends an Instagram Reel or Google OAuth completes)
   useEffect(() => {
     const es = new EventSource('./api/events');
     es.addEventListener('recipes_updated', () => {
@@ -134,6 +145,13 @@ export default function App() {
     });
     es.addEventListener('ha_updated', () => {
       loadHaStates();
+    });
+    es.addEventListener('google_auth_updated', (ev) => {
+      try {
+        setGoogleAccount(JSON.parse(ev.data));
+      } catch {
+        // ignore
+      }
     });
     es.addEventListener('settings_updated', (ev) => {
       try {
@@ -300,6 +318,20 @@ export default function App() {
 
   const nextEventTitle = localEvents[0]?.title;
 
+  // Resolve active Google Speaker for persistent Top-Bar Music Mini-Controller
+  const allSpeakers = haEntities.filter((e) => e.entity_id.startsWith('media_player.'));
+  const topBarSpeaker =
+    allSpeakers.find((s) => s.entity_id === settings?.music?.defaultSpeaker) ||
+    allSpeakers.find((s) => s.state === 'playing') ||
+    allSpeakers[0] ||
+    null;
+  const topSpeakerPlaying = topBarSpeaker?.state === 'playing';
+  const topSpeakerMuted = Boolean(topBarSpeaker?.attributes?.is_volume_muted);
+  const topTrackTitle =
+    topBarSpeaker?.attributes?.media_title ||
+    topBarSpeaker?.attributes?.friendly_name?.split('·')[0]?.trim() ||
+    'YouTube Music';
+
   return (
     <div className="h-screen w-screen flex bg-kiosk-bg text-slate-100 overflow-hidden">
       {/* Slim Touch Navigation Rail (86px wide — ideal for 2000x1200 Tab A7) */}
@@ -362,8 +394,78 @@ export default function App() {
             )}
           </div>
 
-          {/* Persistent Live Cooking Timers Bar + Fullscreen Button */}
+          {/* Persistent Top-Bar Music Mini-Controls + Live Timers + Fullscreen */}
           <div className="flex items-center gap-2 overflow-x-auto">
+            {topBarSpeaker && (
+              <div className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-kiosk-card border border-kiosk-border shrink-0">
+                <button
+                  onClick={() => setActiveTab('home')}
+                  className="flex items-center gap-1.5 pl-1 pr-1.5 text-xs text-slate-200 hover:text-rose-300 max-w-[140px]"
+                  title="פתח נגן מוזיקה"
+                >
+                  <Music
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      topSpeakerPlaying ? 'text-rose-400' : 'text-slate-400'
+                    }`}
+                  />
+                  <span className="truncate font-medium">{topTrackTitle}</span>
+                </button>
+                <button
+                  onClick={() =>
+                    handleCallHa('media_player', 'media_previous_track', {
+                      entity_id: topBarSpeaker.entity_id
+                    })
+                  }
+                  className="p-1.5 rounded-full hover:bg-kiosk-surface text-slate-300"
+                  title="שיר קודם"
+                >
+                  <SkipBack className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  onClick={() =>
+                    handleCallHa('media_player', 'media_play_pause', {
+                      entity_id: topBarSpeaker.entity_id
+                    })
+                  }
+                  className="p-1.5 rounded-full bg-rose-500 hover:bg-rose-400 text-white"
+                  title={topSpeakerPlaying ? 'השהה' : 'נגן'}
+                >
+                  {topSpeakerPlaying ? (
+                    <Pause className="w-3.5 h-3.5" />
+                  ) : (
+                    <Play className="w-3.5 h-3.5" />
+                  )}
+                </button>
+                <button
+                  onClick={() =>
+                    handleCallHa('media_player', 'media_next_track', {
+                      entity_id: topBarSpeaker.entity_id
+                    })
+                  }
+                  className="p-1.5 rounded-full hover:bg-kiosk-surface text-slate-300"
+                  title="שיר הבא"
+                >
+                  <SkipForward className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  onClick={() =>
+                    handleCallHa('media_player', 'volume_mute', {
+                      entity_id: topBarSpeaker.entity_id,
+                      is_volume_muted: !topSpeakerMuted
+                    })
+                  }
+                  className="p-1.5 rounded-full hover:bg-kiosk-surface text-slate-300"
+                  title="השתק"
+                >
+                  {topSpeakerMuted ? (
+                    <VolumeX className="w-3.5 h-3.5 text-rose-400" />
+                  ) : (
+                    <Volume2 className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+            )}
+
             {timers.slice(0, 3).map((t) => (
               <button
                 key={t.id}
@@ -401,6 +503,19 @@ export default function App() {
               haEntities={haEntities}
               selectedEntities={settings?.ha.selectedEntities || []}
               defaultSpeakerId={settings?.music?.defaultSpeaker || ''}
+              googleAccount={googleAccount}
+              layoutWidgets={settings?.layout?.widgets || DEFAULT_WIDGETS}
+              onSaveLayout={async (widgets: WidgetLayoutItem[]) => {
+                if (!settings) return;
+                const next = { ...settings, layout: { widgets } };
+                setSettings(next);
+                try {
+                  const saved = await api.saveSettings({ layout: { widgets } });
+                  setSettings(saved);
+                } catch {
+                  // ignore
+                }
+              }}
               onSelectDefaultSpeaker={async (entityId) => {
                 if (!settings) return;
                 const next = { ...settings, music: { defaultSpeaker: entityId } };
@@ -414,7 +529,6 @@ export default function App() {
               }}
               onStatesUpdated={(states) => setHaEntities(states)}
               onCallHa={handleCallHa}
-              weather={weather}
               recipes={recipes}
               onOpenRecipe={(r) => {
                 setSelectedRecipe(r);
@@ -496,6 +610,8 @@ export default function App() {
             <SettingsView
               settings={settings}
               haEntities={haEntities}
+              googleAccount={googleAccount}
+              onGoogleAccountChanged={setGoogleAccount}
               shoppingSyncMode={shopping.syncMode}
               shoppingSyncError={shopping.syncError}
               shoppingActiveCount={activeShoppingCount}

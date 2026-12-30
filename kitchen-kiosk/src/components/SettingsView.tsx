@@ -3,17 +3,22 @@ import {
   AlertTriangle,
   CheckCircle2,
   Cloud,
+  ExternalLink,
   Home,
   Loader2,
+  LogIn,
+  LogOut,
   MapPin,
   Moon,
+  Music,
   Save,
   Search,
   Smartphone,
+  Speaker,
   Tablet,
   XCircle
 } from 'lucide-react';
-import type { DashboardSettings, HaEntity } from '../types';
+import type { DashboardSettings, GoogleAccountState, HaEntity, MusicStatus } from '../types';
 import { api } from '../lib/api';
 import { normalizeGroupCode } from '../lib/shoppingLogic';
 import type { SyncMode } from '../lib/useShoppingList';
@@ -22,6 +27,8 @@ import { EntityPicker } from './EntityPicker';
 interface SettingsViewProps {
   settings: DashboardSettings;
   haEntities: HaEntity[];
+  googleAccount: GoogleAccountState | null;
+  onGoogleAccountChanged: (next: GoogleAccountState) => void;
   shoppingSyncMode: SyncMode;
   shoppingSyncError: string;
   shoppingActiveCount: number;
@@ -40,6 +47,8 @@ const QUICK_CITIES = [
 export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
   haEntities,
+  googleAccount,
+  onGoogleAccountChanged,
   shoppingSyncMode,
   shoppingSyncError,
   shoppingActiveCount,
@@ -59,6 +68,115 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   // Shopping Firestore live test state
   const [fbTesting, setFbTesting] = useState(false);
   const [fbTestResult, setFbTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+
+  // Google Account / YouTube Music Auth state
+  const [gClientId, setGClientId] = useState(googleAccount?.clientId || '');
+  const [gClientSecret, setGClientSecret] = useState('');
+  const [gRedirectUri, setGRedirectUri] = useState(googleAccount?.redirectUri || '');
+  const [gBusy, setGBusy] = useState(false);
+  const [gMsg, setGMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [deviceFlow, setDeviceFlow] = useState<{
+    deviceCode: string;
+    userCode: string;
+    verificationUrl: string;
+  } | null>(null);
+  const [musicStatus, setMusicStatus] = useState<MusicStatus | null>(null);
+
+  useEffect(() => {
+    api
+      .getGoogleStatus()
+      .then((st) => {
+        setGClientId(st.clientId || '');
+        setGRedirectUri(st.redirectUri || '');
+        onGoogleAccountChanged(st);
+      })
+      .catch(() => {});
+    api
+      .getMusicStatus()
+      .then(setMusicStatus)
+      .catch(() => {});
+  }, []);
+
+  // Poll Google Device Code flow while active
+  useEffect(() => {
+    if (!deviceFlow) return;
+    const timer = setInterval(async () => {
+      try {
+        const res = await api.pollGoogleDeviceFlow(deviceFlow.deviceCode);
+        if (res.status === 'connected' && res.account) {
+          onGoogleAccountChanged(res.account);
+          setDeviceFlow(null);
+          setGMsg({ ok: true, text: `✓ התחברת לחשבון Google (${res.account.email})!` });
+        }
+      } catch (err: any) {
+        setDeviceFlow(null);
+        setGMsg({ ok: false, text: err.message || 'Device login expired' });
+      }
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [deviceFlow, onGoogleAccountChanged]);
+
+  const handleSaveGoogleCreds = async () => {
+    setGBusy(true);
+    setGMsg(null);
+    try {
+      const updated = await api.saveGoogleCredentials(gClientId, gClientSecret);
+      onGoogleAccountChanged(updated);
+      setGRedirectUri(updated.redirectUri || gRedirectUri);
+      setGClientSecret('');
+      setGMsg({ ok: true, text: '✓ פרטי Google OAuth נשמרו! לחץ עכשיו על התחברות.' });
+    } catch (err: any) {
+      setGMsg({ ok: false, text: err.message });
+    } finally {
+      setGBusy(false);
+    }
+  };
+
+  const handleStartGoogleWebLogin = async () => {
+    setGBusy(true);
+    setGMsg(null);
+    try {
+      if (gClientId.trim()) {
+        await api.saveGoogleCredentials(gClientId, gClientSecret);
+      }
+      const { authUrl } = await api.startGoogleOAuth();
+      window.open(authUrl, '_blank', 'noopener,noreferrer');
+      setGMsg({
+        ok: true,
+        text: 'נפתח חלון התחברות ל-Google. לאחר האישור המסך יתעדכן אוטומטית.'
+      });
+    } catch (err: any) {
+      setGMsg({ ok: false, text: err.message });
+    } finally {
+      setGBusy(false);
+    }
+  };
+
+  const handleStartGoogleDeviceLogin = async () => {
+    setGBusy(true);
+    setGMsg(null);
+    try {
+      if (gClientId.trim()) {
+        await api.saveGoogleCredentials(gClientId, gClientSecret);
+      }
+      const flow = await api.startGoogleDeviceFlow();
+      setDeviceFlow({
+        deviceCode: flow.deviceCode,
+        userCode: flow.userCode,
+        verificationUrl: flow.verificationUrl
+      });
+    } catch (err: any) {
+      setGMsg({ ok: false, text: err.message });
+    } finally {
+      setGBusy(false);
+    }
+  };
+
+  const handleGoogleLogout = async () => {
+    const updated = await api.logoutGoogle();
+    onGoogleAccountChanged(updated);
+    setGMsg({ ok: true, text: 'התנתקת מחשבון Google.' });
+  };
 
   // Weather city search
   const [cityQuery, setCityQuery] = useState(settings.weather.city || '');
@@ -357,6 +475,210 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               persistSettings(nextForm, `✓ עודכנו ${nextIds.length} אביזרים לדף הראשי!`);
             }}
           />
+        </section>
+
+        {/* 1c. Google Account Login for YouTube Music & Google Speakers */}
+        <section dir="rtl" className="bg-kiosk-surface border border-kiosk-border rounded-2xl p-5 space-y-4">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <h2 className="text-lg font-bold flex items-center gap-2">
+              <Music className="w-5 h-5 text-rose-400" />
+              <span>חשבון Google · YouTube Music &amp; Google Speakers</span>
+            </h2>
+            {googleAccount?.connected ? (
+              <span className="text-xs px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 font-semibold">
+                ✓ מחובר: {googleAccount.email || googleAccount.name}
+              </span>
+            ) : (
+              <span className="text-xs px-3 py-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/40 font-semibold">
+                לא מחובר ל-Google
+              </span>
+            )}
+          </div>
+
+          {googleAccount?.connected ? (
+            <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-2xl p-4 flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-3">
+                {googleAccount.picture && (
+                  <img
+                    src={googleAccount.picture}
+                    alt=""
+                    className="w-11 h-11 rounded-full border border-emerald-400/50"
+                  />
+                )}
+                <div>
+                  <div className="font-bold text-sm text-emerald-100">
+                    {googleAccount.name || 'Google Account'}
+                  </div>
+                  <div dir="ltr" className="text-xs text-emerald-300/80 font-mono">
+                    {googleAccount.email}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleGoogleLogout}
+                className="px-4 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 text-xs font-semibold flex items-center gap-1.5"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>התנתק</span>
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <p className="text-xs text-slate-400 leading-relaxed">
+                חיבור חשבון Google מאפשר חיפוש ישיר ב-YouTube Music, טעינת הפלייליסטים האישיים שלך
+                וניגון ישיר על רמקולי Google (דרך Music Assistant או Google Cast).
+              </p>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs text-slate-300 font-semibold block mb-1">
+                    Google OAuth Client ID
+                  </label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={gClientId}
+                    onChange={(e) => setGClientId(e.target.value)}
+                    placeholder="123456789-xxxx.apps.googleusercontent.com"
+                    className="w-full bg-kiosk-bg border border-kiosk-border rounded-xl px-3.5 py-2.5 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-slate-300 font-semibold block mb-1">
+                    Google OAuth Client Secret{' '}
+                    {googleAccount?.hasClientSecret && (
+                      <span className="text-emerald-400">(שמור)</span>
+                    )}
+                  </label>
+                  <input
+                    type="password"
+                    dir="ltr"
+                    value={gClientSecret}
+                    onChange={(e) => setGClientSecret(e.target.value)}
+                    placeholder={googleAccount?.hasClientSecret ? '•••••••• (saved)' : 'GOCSPX-...'}
+                    className="w-full bg-kiosk-bg border border-kiosk-border rounded-xl px-3.5 py-2.5 text-xs font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={gBusy || !gClientId.trim()}
+                  onClick={handleStartGoogleWebLogin}
+                  className="px-4 py-2.5 rounded-xl bg-rose-500 hover:bg-rose-400 disabled:opacity-40 text-white font-bold text-sm flex items-center gap-2"
+                >
+                  <LogIn className="w-4 h-4" />
+                  <span>התחבר עם Google (Web OAuth)</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={gBusy || !gClientId.trim()}
+                  onClick={handleStartGoogleDeviceLogin}
+                  className="px-4 py-2.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 disabled:opacity-40 text-sky-200 font-semibold text-sm flex items-center gap-2"
+                >
+                  <ExternalLink className="w-4 h-4" />
+                  <span>התחבר עם קוד מכשיר (TV / Device)</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={gBusy || !gClientId.trim()}
+                  onClick={handleSaveGoogleCreds}
+                  className="px-3.5 py-2.5 rounded-xl bg-kiosk-card border border-kiosk-border text-slate-200 text-xs font-semibold"
+                >
+                  שמור מפתחות
+                </button>
+              </div>
+
+              {deviceFlow && (
+                <div className="bg-sky-500/15 border border-sky-400/50 rounded-2xl p-4 space-y-2">
+                  <div className="text-sm font-bold text-sky-200">
+                    פתח בדפדפן בטלפון או במחשב את{' '}
+                    <a
+                      href={deviceFlow.verificationUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline text-amber-300"
+                    >
+                      {deviceFlow.verificationUrl}
+                    </a>{' '}
+                    והזן את הקוד:
+                  </div>
+                  <div
+                    dir="ltr"
+                    className="text-3xl font-mono font-bold tracking-widest text-amber-300 bg-kiosk-bg px-5 py-3 rounded-xl inline-block"
+                  >
+                    {deviceFlow.userCode}
+                  </div>
+                  <div className="text-xs text-sky-200/80 flex items-center gap-1.5">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> ממתין לאישור מחשבון Google...
+                  </div>
+                </div>
+              )}
+
+              <details className="text-xs text-slate-400 bg-kiosk-bg border border-kiosk-border rounded-xl p-3">
+                <summary className="cursor-pointer font-semibold text-slate-200">
+                  איך משיגים Client ID ו-Secret (חינמי ב-Google Cloud)?
+                </summary>
+                <ol className="mt-2 space-y-1 list-decimal list-inside leading-relaxed">
+                  <li>
+                    כנס ל-<strong>console.cloud.google.com</strong> → צור פרויקט → הפעל{' '}
+                    <strong>YouTube Data API v3</strong>.
+                  </li>
+                  <li>
+                    ב-<strong>APIs &amp; Services → Credentials → Create OAuth client ID</strong>:
+                    בחר <strong>TVs and Limited Input devices</strong> (הכי קל, בלי Redirect URI!) או{' '}
+                    <strong>Web application</strong> עם Redirect URI:
+                    <div dir="ltr" className="font-mono text-amber-300 mt-1 select-all">
+                      {gRedirectUri || 'http://<homeassistant-ip>:3080/api/google/oauth/callback'}
+                    </div>
+                  </li>
+                  <li>
+                    ב-<strong>OAuth consent screen → Test users</strong> הוסף את כתובת ה-Gmail שלך.
+                  </li>
+                </ol>
+              </details>
+            </div>
+          )}
+
+          {gMsg && (
+            <div
+              className={`text-xs px-3.5 py-2.5 rounded-xl border ${
+                gMsg.ok
+                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
+                  : 'bg-rose-500/15 border-rose-500/40 text-rose-200'
+              }`}
+            >
+              {gMsg.text}
+            </div>
+          )}
+
+          {/* Music Assistant & Speakers Live Diagnostics */}
+          {musicStatus && (
+            <div className="bg-kiosk-bg border border-kiosk-border rounded-xl p-3.5 space-y-2 text-xs">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <span className="font-semibold text-slate-200 flex items-center gap-1.5">
+                  <Speaker className="w-4 h-4 text-teal-400" />
+                  סטטוס Music Assistant ורמקולים ב-HA:
+                </span>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full font-semibold ${
+                    musicStatus.musicAssistantDomain
+                      ? 'bg-emerald-500/15 text-emerald-300'
+                      : 'bg-amber-500/15 text-amber-300'
+                  }`}
+                >
+                  {musicStatus.musicAssistantDomain
+                    ? `✓ Music Assistant (${musicStatus.musicAssistantDomain})`
+                    : 'Music Assistant לא מחובר כאינטגרציה ב-HA'}
+                </span>
+              </div>
+              <div className="text-slate-400">
+                לניגון אודיו מלא על Google Home / Nest, ודא גם שבתוך <strong>Music Assistant → Settings → Music Providers</strong> הוספת את <strong>YouTube Music</strong>.
+              </div>
+            </div>
+          )}
         </section>
 
         {/* 2. Shopping List Sync (Liorfru/shopping-list-android) */}

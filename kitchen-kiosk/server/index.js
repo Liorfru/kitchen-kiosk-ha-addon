@@ -12,11 +12,21 @@ import {
   callHaService,
   getHaCalendarEvents,
   getHaStates,
+  getMusicStatus,
   playYouTubeMusic,
   proxyHaMediaImage,
   searchYouTubeMusic,
   testHaConnection
 } from './haClient.js';
+import {
+  buildGoogleOAuthUrl,
+  exchangeGoogleAuthCode,
+  fetchUserYouTubePlaylists,
+  pollGoogleDeviceFlow,
+  sanitizeGooglePublicState,
+  searchYouTubeWithGoogleAuth,
+  startGoogleDeviceFlow
+} from './googleAuth.js';
 import { getWeather, searchCity } from './weather.js';
 import { renderQuickAddPage } from './quickAddHtml.js';
 
@@ -139,7 +149,10 @@ app.put('/api/settings', (req, res) => {
     firebase: { ...store.settings.firebase, ...(patch.firebase || {}) },
     weather: { ...store.settings.weather, ...(patch.weather || {}) },
     screensaver: { ...store.settings.screensaver, ...(patch.screensaver || {}) },
-    music: { ...store.settings.music, ...(patch.music || {}) }
+    music: { ...store.settings.music, ...(patch.music || {}) },
+    layout: patch.layout
+      ? { ...store.settings.layout, ...patch.layout }
+      : store.settings.layout
   };
   saveStore(store);
   broadcast('settings_updated', store.settings);
@@ -209,11 +222,187 @@ app.get('/api/ha/media-proxy', async (req, res) => {
   }
 });
 
-// --- YouTube Music -> Google Speakers (Music Assistant / HA media_player) ---
+// --- Google Account OAuth Login for YouTube Music ---
+const pendingOAuthStates = new Map();
+
+function resolveExternalOrigin(req) {
+  const isIngress = Boolean(req.headers['x-ingress-path']);
+  const forwardedHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+  const hostHeader = String(req.headers.host || '').trim();
+  const lanIp = getLocalLanIp();
+  if (isIngress) {
+    const hostname = forwardedHost ? forwardedHost.replace(/:\d+$/, '') : lanIp;
+    return `http://${hostname}:${PORT}`;
+  }
+  if (hostHeader && !hostHeader.startsWith('localhost') && !hostHeader.startsWith('127.0.0.1')) {
+    return `${req.protocol}://${hostHeader}`;
+  }
+  return `http://${lanIp}:${PORT}`;
+}
+
+app.get('/api/google/status', (req, res) => {
+  const store = loadStore();
+  const origin = resolveExternalOrigin(req);
+  res.json({
+    ...sanitizeGooglePublicState(store.googleAuth),
+    redirectUri: `${origin}/api/google/oauth/callback`
+  });
+});
+
+app.put('/api/google/credentials', (req, res) => {
+  const store = loadStore();
+  const clientId = String(req.body?.clientId || '').trim();
+  const clientSecret = String(req.body?.clientSecret || '').trim();
+  store.googleAuth = {
+    ...(store.googleAuth || {}),
+    clientId,
+    ...(clientSecret ? { clientSecret } : {})
+  };
+  saveStore(store);
+  const origin = resolveExternalOrigin(req);
+  res.json({
+    ...sanitizeGooglePublicState(store.googleAuth),
+    redirectUri: `${origin}/api/google/oauth/callback`
+  });
+});
+
+app.post('/api/google/oauth/start', (req, res) => {
+  try {
+    const store = loadStore();
+    const origin = resolveExternalOrigin(req);
+    const redirectUri = `${origin}/api/google/oauth/callback`;
+    const state = crypto.randomBytes(16).toString('hex');
+    pendingOAuthStates.set(state, { createdAt: Date.now(), redirectUri });
+    const authUrl = buildGoogleOAuthUrl(store.googleAuth, redirectUri, state);
+    res.json({ authUrl, redirectUri });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/google/oauth/callback', async (req, res) => {
+  const code = String(req.query.code || '');
+  const state = String(req.query.state || '');
+  const errParam = String(req.query.error || '');
+
+  if (errParam) {
+    return res
+      .status(400)
+      .send(`<html><body style="background:#0c1017;color:#fecaca;font-family:sans-serif;padding:40px;text-align:center"><h2>Google Sign-In Cancelled</h2><p>${errParam}</p><p><a href="/" style="color:#f59e0b">Return to Kiosk</a></p></body></html>`);
+  }
+
+  const pending = pendingOAuthStates.get(state);
+  pendingOAuthStates.delete(state);
+  if (!code || !pending) {
+    return res
+      .status(400)
+      .send('<html><body style="background:#0c1017;color:#fecaca;font-family:sans-serif;padding:40px;text-align:center"><h2>Invalid or expired OAuth session</h2><p><a href="/" style="color:#f59e0b">Return to Kiosk</a></p></body></html>');
+  }
+
+  try {
+    const store = loadStore();
+    store.googleAuth = await exchangeGoogleAuthCode(store.googleAuth, code, pending.redirectUri);
+    saveStore(store);
+    broadcast('google_auth_updated', sanitizeGooglePublicState(store.googleAuth));
+    res.send(
+      `<html><body style="background:#0c1017;color:#a7f3d0;font-family:sans-serif;padding:40px;text-align:center"><h2>✓ Signed in as ${store.googleAuth.email || 'Google Account'}</h2><p>You can close this window and return to the Kitchen Kiosk.</p><script>setTimeout(() => { try { window.close(); } catch {} location.href = '/'; }, 1400);</script></body></html>`
+    );
+  } catch (err) {
+    res
+      .status(500)
+      .send(`<html><body style="background:#0c1017;color:#fecaca;font-family:sans-serif;padding:40px;text-align:center"><h2>Google Login Error</h2><p>${err.message}</p><p><a href="/" style="color:#f59e0b">Return to Kiosk</a></p></body></html>`);
+  }
+});
+
+app.post('/api/google/device/start', async (_req, res) => {
+  try {
+    const store = loadStore();
+    const flow = await startGoogleDeviceFlow(store.googleAuth);
+    res.json(flow);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/google/device/poll', async (req, res) => {
+  try {
+    const store = loadStore();
+    const result = await pollGoogleDeviceFlow(store.googleAuth, String(req.body?.deviceCode || ''));
+    if (result.status === 'connected' && result.googleAuth) {
+      store.googleAuth = result.googleAuth;
+      saveStore(store);
+      broadcast('google_auth_updated', sanitizeGooglePublicState(store.googleAuth));
+      return res.json({ status: 'connected', account: sanitizeGooglePublicState(store.googleAuth) });
+    }
+    res.json({ status: 'pending' });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/google/logout', (_req, res) => {
+  const store = loadStore();
+  store.googleAuth = {
+    ...(store.googleAuth || {}),
+    accessToken: '',
+    refreshToken: '',
+    expiresAt: 0,
+    email: '',
+    name: '',
+    picture: ''
+  };
+  saveStore(store);
+  broadcast('google_auth_updated', sanitizeGooglePublicState(store.googleAuth));
+  res.json(sanitizeGooglePublicState(store.googleAuth));
+});
+
+// --- YouTube Music -> Google Speakers (Google Account + Music Assistant + Cast) ---
+app.get('/api/music/status', async (_req, res) => {
+  try {
+    const store = loadStore();
+    const status = await getMusicStatus(store.settings.ha);
+    res.json({
+      ...status,
+      googleAccount: sanitizeGooglePublicState(store.googleAuth)
+    });
+  } catch (err) {
+    res.status(502).json({ error: err.message });
+  }
+});
+
+app.get('/api/music/playlists', async (_req, res) => {
+  try {
+    const store = loadStore();
+    const playlists = await fetchUserYouTubePlaylists(store.googleAuth, (updated) => {
+      store.googleAuth = updated;
+      saveStore(store);
+    });
+    res.json({ playlists });
+  } catch (err) {
+    res.json({ playlists: [], error: err.message });
+  }
+});
+
 app.post('/api/music/search', async (req, res) => {
   try {
     const store = loadStore();
-    const data = await searchYouTubeMusic(store.settings.ha, req.body?.query || '');
+    const query = String(req.body?.query || '').trim();
+    // 1. Prefer signed-in Google Account YouTube Data API search (gives real videoId & playlists!)
+    if (store.googleAuth?.refreshToken || store.googleAuth?.accessToken) {
+      try {
+        const ytResults = await searchYouTubeWithGoogleAuth(store.googleAuth, query, (updated) => {
+          store.googleAuth = updated;
+          saveStore(store);
+        });
+        if (Array.isArray(ytResults) && ytResults.length > 0) {
+          return res.json({ engine: 'google_youtube', results: ytResults });
+        }
+      } catch (err) {
+        console.warn('[music] Google YouTube search fallback:', err.message);
+      }
+    }
+    // 2. Fallback to Music Assistant search
+    const data = await searchYouTubeMusic(store.settings.ha, query);
     res.json(data);
   } catch (err) {
     res.status(502).json({ error: err.message, results: [] });
@@ -223,10 +412,38 @@ app.post('/api/music/search', async (req, res) => {
 app.post('/api/music/play', async (req, res) => {
   try {
     const store = loadStore();
+    let query = String(req.body?.query || '').trim();
+    let videoId = String(req.body?.videoId || '').trim();
+    let mediaType = String(req.body?.mediaType || '').trim();
+
+    // If user typed a plain search term and has Google Account connected, resolve real YouTube videoId first
+    if (
+      query &&
+      !videoId &&
+      !/^https?:\/\//i.test(query) &&
+      !query.includes('://') &&
+      (store.googleAuth?.refreshToken || store.googleAuth?.accessToken)
+    ) {
+      try {
+        const ytResults = await searchYouTubeWithGoogleAuth(store.googleAuth, query, (updated) => {
+          store.googleAuth = updated;
+          saveStore(store);
+        });
+        if (ytResults && ytResults[0]) {
+          query = ytResults[0].uri;
+          videoId = ytResults[0].videoId || '';
+          mediaType = ytResults[0].mediaType || mediaType;
+        }
+      } catch {
+        // Fall through to Music Assistant text play
+      }
+    }
+
     const data = await playYouTubeMusic(store.settings.ha, {
       entityId: req.body?.entityId,
-      query: req.body?.query,
-      mediaType: req.body?.mediaType || '',
+      query,
+      mediaType,
+      videoId,
       radioMode: req.body?.radioMode !== false
     });
     broadcast('ha_updated', { domain: 'media_player', service: 'play_media' });

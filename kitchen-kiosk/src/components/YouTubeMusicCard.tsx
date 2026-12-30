@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Disc3,
+  ListMusic,
   Loader2,
+  LogIn,
   Music,
   Pause,
   Play,
@@ -16,25 +18,29 @@ import {
   VolumeX,
   X
 } from 'lucide-react';
-import type { HaEntity, MusicPreset, MusicSearchResult } from '../types';
+import type { GoogleAccountState, HaEntity, MusicPreset, MusicSearchResult } from '../types';
 import { api } from '../lib/api';
 
 interface YouTubeMusicCardProps {
   haMode: string;
   speakers: HaEntity[];
   defaultSpeakerId: string;
+  googleAccount: GoogleAccountState | null;
   onSelectDefaultSpeaker: (entityId: string) => void;
   onCallHa: (domain: string, service: string, payload: Record<string, any>) => void;
   onStatesUpdated: (states: HaEntity[]) => void;
+  onOpenSettings: () => void;
 }
 
 export const YouTubeMusicCard: React.FC<YouTubeMusicCardProps> = ({
   haMode,
   speakers,
   defaultSpeakerId,
+  googleAccount,
   onSelectDefaultSpeaker,
   onCallHa,
-  onStatesUpdated
+  onStatesUpdated,
+  onOpenSettings
 }) => {
   const [selectedSpeakerId, setSelectedSpeakerId] = useState<string>(defaultSpeakerId);
   const [query, setQuery] = useState('');
@@ -44,8 +50,9 @@ export const YouTubeMusicCard: React.FC<YouTubeMusicCardProps> = ({
   const [statusMsg, setStatusMsg] = useState('');
   const [errMsg, setErrMsg] = useState('');
 
-  // Editable 1-tap kitchen mixes / playlists
+  // Editable 1-tap kitchen mixes + personal Google YouTube Music playlists
   const [presets, setPresets] = useState<MusicPreset[]>([]);
+  const [ytPlaylists, setYtPlaylists] = useState<MusicPreset[]>([]);
   const [showAddPreset, setShowAddPreset] = useState(false);
   const [newLabel, setNewLabel] = useState('');
   const [newQuery, setNewQuery] = useState('');
@@ -57,7 +64,17 @@ export const YouTubeMusicCard: React.FC<YouTubeMusicCardProps> = ({
       .catch(() => {});
   }, []);
 
-  // Keep selected speaker valid & synced with default
+  useEffect(() => {
+    if (!googleAccount?.connected) {
+      setYtPlaylists([]);
+      return;
+    }
+    api
+      .getMusicPlaylists()
+      .then((res) => setYtPlaylists(res.playlists || []))
+      .catch(() => {});
+  }, [googleAccount?.connected]);
+
   useEffect(() => {
     if (defaultSpeakerId && speakers.some((s) => s.entity_id === defaultSpeakerId)) {
       setSelectedSpeakerId(defaultSpeakerId);
@@ -67,7 +84,10 @@ export const YouTubeMusicCard: React.FC<YouTubeMusicCardProps> = ({
       return;
     }
     const playing = speakers.find((s) => s.state === 'playing');
-    const first = playing || speakers[0];
+    const maPlayer = speakers.find(
+      (s) => s.attributes?.mass_player_type || s.attributes?.active_queue !== undefined
+    );
+    const first = playing || maPlayer || speakers[0];
     if (first) setSelectedSpeakerId(first.entity_id);
   }, [speakers, defaultSpeakerId, selectedSpeakerId]);
 
@@ -106,7 +126,8 @@ export const YouTubeMusicCard: React.FC<YouTubeMusicCardProps> = ({
     targetQuery: string,
     mediaType = '',
     radioMode = true,
-    displayLabel?: string
+    displayLabel?: string,
+    videoId = ''
   ) => {
     if (!activeSpeaker) {
       setErrMsg('לא נמצא רמקול Google (media_player) ב-Home Assistant.');
@@ -121,6 +142,7 @@ export const YouTubeMusicCard: React.FC<YouTubeMusicCardProps> = ({
         entityId: activeSpeaker.entity_id,
         query: q,
         mediaType,
+        videoId,
         radioMode
       });
       if (res.states) onStatesUpdated(res.states);
@@ -142,7 +164,6 @@ export const YouTubeMusicCard: React.FC<YouTubeMusicCardProps> = ({
     const q = query.trim();
     if (!q) return;
 
-    // If user pasted a direct YouTube Music URL, play it right away!
     if (/^https?:\/\//i.test(q)) {
       await handlePlayQuery(q, 'playlist', false);
       return;
@@ -155,7 +176,6 @@ export const YouTubeMusicCard: React.FC<YouTubeMusicCardProps> = ({
       if (res.results && res.results.length > 0) {
         setResults(res.results);
       } else {
-        // Fallback: start playing directly via Music Assistant / Google Speaker
         await handlePlayQuery(q, 'track', true);
       }
     } catch (err: any) {
@@ -191,52 +211,61 @@ export const YouTubeMusicCard: React.FC<YouTubeMusicCardProps> = ({
   };
 
   return (
-    <section
-      dir="rtl"
-      className="col-span-12 lg:col-span-7 bg-kiosk-surface border border-kiosk-border rounded-2xl p-5 flex flex-col gap-4"
-    >
+    <div dir="rtl" className="h-full flex flex-col gap-3.5 overflow-y-auto">
       {/* Header + Google Speaker Selector */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-rose-500/20 border border-rose-500/40 flex items-center justify-center">
-            <Music className="w-5 h-5 text-rose-400" />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <div className="w-8 h-8 rounded-xl bg-rose-500/20 border border-rose-500/40 flex items-center justify-center shrink-0">
+            <Music className="w-4 h-4 text-rose-400" />
           </div>
-          <div>
-            <h2 className="text-lg font-bold leading-tight flex items-center gap-2">
-              <span>YouTube Music · רמקולי Google</span>
-              {haMode === 'demo' && (
-                <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 font-normal">
-                  Demo
-                </span>
-              )}
-            </h2>
-          </div>
+          <h2 className="text-base font-bold leading-tight flex items-center gap-2">
+            <span>YouTube Music</span>
+            {haMode === 'demo' && (
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 font-normal">
+                Demo
+              </span>
+            )}
+          </h2>
+          {!googleAccount?.connected && (
+            <button
+              onClick={onOpenSettings}
+              className="text-[11px] px-2.5 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-200 font-semibold flex items-center gap-1"
+            >
+              <LogIn className="w-3 h-3" />
+              <span>התחבר ל-Google</span>
+            </button>
+          )}
         </div>
 
         {/* Google Speaker Selector Chips */}
         <div className="flex items-center gap-1.5 overflow-x-auto max-w-full">
           {speakers.length === 0 ? (
-            <span className="text-xs text-slate-400 px-3 py-1.5 rounded-xl bg-kiosk-card border border-kiosk-border">
-              לא נמצאו רמקולי media_player
+            <span className="text-xs text-slate-400 px-2.5 py-1 rounded-lg bg-kiosk-card border border-kiosk-border">
+              לא נמצאו רמקולים
             </span>
           ) : (
             speakers.map((sp) => {
               const selected = activeSpeaker?.entity_id === sp.entity_id;
               const spPlaying = sp.state === 'playing';
+              const isMa = Boolean(
+                sp.attributes?.mass_player_type || sp.attributes?.active_queue !== undefined
+              );
               const label =
                 sp.attributes?.friendly_name?.split('·')[0]?.trim() || sp.entity_id;
               return (
                 <button
                   key={sp.entity_id}
                   onClick={() => handleChooseSpeaker(sp.entity_id)}
-                  className={`px-3 py-2 rounded-xl text-xs font-semibold border flex items-center gap-1.5 shrink-0 transition-colors ${
+                  className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 shrink-0 transition-colors ${
                     selected
                       ? 'bg-rose-500/20 border-rose-400 text-rose-100'
                       : 'bg-kiosk-card hover:bg-kiosk-cardHover border-kiosk-border text-slate-300'
                   }`}
+                  title={isMa ? 'Music Assistant Speaker' : 'Google Cast Speaker'}
                 >
                   <Speaker className={`w-3.5 h-3.5 ${spPlaying ? 'text-emerald-400' : ''}`} />
                   <span>{label}</span>
+                  {isMa && <span className="text-[10px] text-amber-300">MA</span>}
                   {spPlaying && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />}
                 </button>
               );
@@ -246,30 +275,29 @@ export const YouTubeMusicCard: React.FC<YouTubeMusicCardProps> = ({
       </div>
 
       {/* Now Playing + Touch Transport + Volume */}
-      <div className="bg-kiosk-card border border-kiosk-border rounded-2xl p-4 flex flex-col gap-3.5">
-        <div className="flex items-center justify-between gap-4 flex-wrap sm:flex-nowrap">
-          {/* Artwork & Track Info */}
-          <div className="flex items-center gap-3.5 min-w-0 flex-1">
+      <div className="bg-kiosk-card border border-kiosk-border rounded-2xl p-3.5 flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-3 flex-wrap sm:flex-nowrap">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
             {artworkSrc ? (
               <img
                 src={artworkSrc}
                 alt="Album art"
-                className="w-16 h-16 rounded-xl object-cover border border-kiosk-border shrink-0 bg-kiosk-bg"
+                className="w-14 h-14 rounded-xl object-cover border border-kiosk-border shrink-0 bg-kiosk-bg"
                 onError={(e) => {
                   (e.currentTarget as HTMLImageElement).style.display = 'none';
                 }}
               />
             ) : (
-              <div className="w-16 h-16 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center shrink-0">
+              <div className="w-14 h-14 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center shrink-0">
                 <Disc3
-                  className={`w-8 h-8 text-rose-400 ${isPlaying ? 'animate-spin' : ''}`}
+                  className={`w-7 h-7 text-rose-400 ${isPlaying ? 'animate-spin' : ''}`}
                   style={{ animationDuration: '6s' }}
                 />
               </div>
             )}
 
             <div className="min-w-0 flex-1">
-              <div className="text-base font-bold text-slate-100 truncate">
+              <div className="text-sm font-bold text-slate-100 truncate">
                 {mediaTitle ||
                   (activeSpeaker
                     ? `${activeSpeaker.attributes?.friendly_name || activeSpeaker.entity_id}`
@@ -284,19 +312,18 @@ export const YouTubeMusicCard: React.FC<YouTubeMusicCardProps> = ({
             </div>
           </div>
 
-          {/* Big Touch Transport Controls */}
           {activeSpeaker && (
-            <div dir="ltr" className="flex items-center gap-2 shrink-0">
+            <div dir="ltr" className="flex items-center gap-1.5 shrink-0">
               <button
                 onClick={() =>
                   onCallHa('media_player', 'media_previous_track', {
                     entity_id: activeSpeaker.entity_id
                   })
                 }
-                className="w-12 h-12 rounded-xl bg-kiosk-surface hover:bg-kiosk-cardHover border border-kiosk-border flex items-center justify-center active:scale-95"
+                className="w-11 h-11 rounded-xl bg-kiosk-surface hover:bg-kiosk-cardHover border border-kiosk-border flex items-center justify-center active:scale-95"
                 title="הקודם"
               >
-                <SkipBack className="w-5 h-5" />
+                <SkipBack className="w-4 h-4" />
               </button>
 
               <button
@@ -305,10 +332,10 @@ export const YouTubeMusicCard: React.FC<YouTubeMusicCardProps> = ({
                     entity_id: activeSpeaker.entity_id
                   })
                 }
-                className="w-14 h-12 rounded-xl bg-rose-500 hover:bg-rose-400 text-white flex items-center justify-center active:scale-95 shadow-lg"
+                className="w-12 h-11 rounded-xl bg-rose-500 hover:bg-rose-400 text-white flex items-center justify-center active:scale-95"
                 title={isPlaying ? 'השהה' : 'נגן'}
               >
-                {isPlaying ? <Pause className="w-6 h-6" /> : <Play className="w-6 h-6 ml-0.5" />}
+                {isPlaying ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5 ml-0.5" />}
               </button>
 
               <button
@@ -317,10 +344,10 @@ export const YouTubeMusicCard: React.FC<YouTubeMusicCardProps> = ({
                     entity_id: activeSpeaker.entity_id
                   })
                 }
-                className="w-12 h-12 rounded-xl bg-kiosk-surface hover:bg-kiosk-cardHover border border-kiosk-border flex items-center justify-center active:scale-95"
+                className="w-11 h-11 rounded-xl bg-kiosk-surface hover:bg-kiosk-cardHover border border-kiosk-border flex items-center justify-center active:scale-95"
                 title="הבא"
               >
-                <SkipForward className="w-5 h-5" />
+                <SkipForward className="w-4 h-4" />
               </button>
 
               <button
@@ -329,18 +356,17 @@ export const YouTubeMusicCard: React.FC<YouTubeMusicCardProps> = ({
                     entity_id: activeSpeaker.entity_id
                   })
                 }
-                className="w-11 h-12 rounded-xl bg-kiosk-surface hover:bg-kiosk-cardHover border border-kiosk-border text-slate-400 flex items-center justify-center active:scale-95"
+                className="w-10 h-11 rounded-xl bg-kiosk-surface hover:bg-kiosk-cardHover border border-kiosk-border text-slate-400 flex items-center justify-center active:scale-95"
                 title="עצור"
               >
-                <Square className="w-4 h-4" />
+                <Square className="w-3.5 h-3.5" />
               </button>
             </div>
           )}
         </div>
 
-        {/* Volume Slider */}
         {activeSpeaker && (
-          <div dir="ltr" className="flex items-center gap-3 pt-2 border-t border-kiosk-border/60">
+          <div dir="ltr" className="flex items-center gap-2.5 pt-2 border-t border-kiosk-border/60">
             <button
               onClick={() =>
                 onCallHa('media_player', 'volume_mute', {
@@ -348,8 +374,7 @@ export const YouTubeMusicCard: React.FC<YouTubeMusicCardProps> = ({
                   is_volume_muted: !isMuted
                 })
               }
-              className="p-2 rounded-lg bg-kiosk-surface border border-kiosk-border text-slate-300"
-              title="השתק"
+              className="p-1.5 rounded-lg bg-kiosk-surface border border-kiosk-border text-slate-300"
             >
               {isMuted || volumeLevel === 0 ? (
                 <VolumeX className="w-4 h-4 text-rose-400" />
@@ -380,19 +405,19 @@ export const YouTubeMusicCard: React.FC<YouTubeMusicCardProps> = ({
       {/* YouTube Music Search & Instant Play */}
       <form onSubmit={handleSearch} className="flex gap-2">
         <div className="relative flex-1">
-          <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="חפש שיר, אמן, פלייליסט או הדבק קישור YouTube Music..."
-            className="w-full bg-kiosk-bg border border-kiosk-border rounded-xl pr-10 pl-3.5 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-rose-400"
+            placeholder="חפש שיר, אמן או הדבק קישור YouTube Music..."
+            className="w-full bg-kiosk-bg border border-kiosk-border rounded-xl pr-9 pl-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-rose-400"
           />
         </div>
         <button
           type="submit"
           disabled={searching || !query.trim()}
-          className="px-4 py-2.5 rounded-xl bg-kiosk-card hover:bg-kiosk-cardHover border border-kiosk-border text-sm font-semibold text-slate-200 flex items-center gap-1.5 shrink-0 disabled:opacity-40"
+          className="px-3.5 py-2 rounded-xl bg-kiosk-card hover:bg-kiosk-cardHover border border-kiosk-border text-sm font-semibold text-slate-200 flex items-center gap-1.5 shrink-0 disabled:opacity-40"
         >
           {searching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
           <span>חפש</span>
@@ -401,7 +426,7 @@ export const YouTubeMusicCard: React.FC<YouTubeMusicCardProps> = ({
           type="button"
           disabled={playingNow || !query.trim()}
           onClick={() => handlePlayQuery(query, '', true)}
-          className="px-4 py-2.5 rounded-xl bg-rose-500 hover:bg-rose-400 text-white font-bold text-sm flex items-center gap-1.5 shrink-0 disabled:opacity-40"
+          className="px-3.5 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-white font-bold text-sm flex items-center gap-1.5 shrink-0 disabled:opacity-40"
         >
           {playingNow ? (
             <Loader2 className="w-4 h-4 animate-spin" />
@@ -412,11 +437,11 @@ export const YouTubeMusicCard: React.FC<YouTubeMusicCardProps> = ({
         </button>
       </form>
 
-      {/* Search Results Dropdown */}
+      {/* Search Results */}
       {results.length > 0 && (
-        <div className="bg-kiosk-bg border border-kiosk-border rounded-2xl p-2.5 space-y-1.5 max-h-48 overflow-y-auto">
-          <div className="flex items-center justify-between px-2 pb-1">
-            <span className="text-xs text-slate-400">תוצאות YouTube Music (לחץ לניגון):</span>
+        <div className="bg-kiosk-bg border border-kiosk-border rounded-2xl p-2 space-y-1.5 max-h-44 overflow-y-auto">
+          <div className="flex items-center justify-between px-2">
+            <span className="text-xs text-slate-400">תוצאות YouTube Music:</span>
             <button
               type="button"
               onClick={() => setResults([])}
@@ -429,12 +454,23 @@ export const YouTubeMusicCard: React.FC<YouTubeMusicCardProps> = ({
             <button
               key={r.id}
               type="button"
-              onClick={() => handlePlayQuery(r.uri, r.mediaType, true, r.title)}
-              className="w-full px-3 py-2.5 rounded-xl bg-kiosk-card hover:bg-rose-500/20 border border-kiosk-border flex items-center justify-between gap-3 text-right"
+              onClick={() =>
+                handlePlayQuery(r.uri, r.mediaType, true, r.title, r.videoId || '')
+              }
+              className="w-full px-3 py-2 rounded-xl bg-kiosk-card hover:bg-rose-500/20 border border-kiosk-border flex items-center justify-between gap-2.5 text-right"
             >
-              <div className="min-w-0">
-                <div className="text-sm font-semibold text-slate-100 truncate">{r.title}</div>
-                <div className="text-xs text-slate-400 truncate">{r.subtitle}</div>
+              <div className="flex items-center gap-2.5 min-w-0">
+                {r.image && (
+                  <img
+                    src={r.image}
+                    alt=""
+                    className="w-9 h-9 rounded-lg object-cover shrink-0"
+                  />
+                )}
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-slate-100 truncate">{r.title}</div>
+                  <div className="text-[11px] text-slate-400 truncate">{r.subtitle}</div>
+                </div>
               </div>
               <Play className="w-4 h-4 text-rose-400 shrink-0" />
             </button>
@@ -443,32 +479,60 @@ export const YouTubeMusicCard: React.FC<YouTubeMusicCardProps> = ({
       )}
 
       {statusMsg && (
-        <div className="text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-3.5 py-2">
+        <div className="text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-3 py-2">
           {statusMsg}
         </div>
       )}
       {errMsg && (
-        <div className="text-xs text-rose-200 bg-rose-500/15 border border-rose-500/40 rounded-xl px-3.5 py-2">
-          {errMsg}
+        <div className="text-xs text-rose-200 bg-rose-500/15 border border-rose-500/40 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+          <span>{errMsg}</span>
+          <button
+            onClick={onOpenSettings}
+            className="underline text-amber-300 shrink-0 font-semibold"
+          >
+            הגדרות
+          </button>
         </div>
       )}
 
-      {/* 1-Tap Favorite YouTube Music Presets */}
+      {/* Personal Google YouTube Music Playlists (when signed in) */}
+      {ytPlaylists.length > 0 && (
+        <div className="space-y-1.5">
+          <div className="text-[11px] text-sky-300 font-semibold flex items-center gap-1">
+            <ListMusic className="w-3.5 h-3.5" />
+            <span>הפלייליסטים שלך ({googleAccount?.email}):</span>
+          </div>
+          <div className="flex gap-1.5 overflow-x-auto pb-1">
+            {ytPlaylists.map((pl) => (
+              <button
+                key={pl.id}
+                type="button"
+                onClick={() => handlePlayQuery(pl.query, 'playlist', false, pl.label)}
+                className="shrink-0 px-3 py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-100 text-xs font-medium flex items-center gap-1.5"
+              >
+                <Play className="w-3 h-3 text-sky-300" />
+                <span>{pl.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 1-Tap Kitchen Mixes */}
       <div className="pt-1 border-t border-kiosk-border/70 space-y-2">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           {presets.map((p) => (
             <div
               key={p.id}
               onClick={() => handlePlayQuery(p.query, p.mediaType, p.radio, p.label)}
-              className="group cursor-pointer flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-kiosk-card hover:bg-rose-500/20 border border-kiosk-border text-sm font-medium text-slate-200 active:scale-[0.98]"
+              className="cursor-pointer flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-kiosk-card hover:bg-rose-500/20 border border-kiosk-border text-xs font-medium text-slate-200 active:scale-[0.98]"
             >
-              <Play className="w-3.5 h-3.5 text-rose-400" />
+              <Play className="w-3 h-3 text-rose-400" />
               <span>{p.label}</span>
               <button
                 type="button"
                 onClick={(e) => handleDeletePreset(p.id, e)}
-                className="mr-1 p-0.5 rounded text-slate-500 hover:text-rose-300"
-                title="מחק"
+                className="mr-0.5 p-0.5 rounded text-slate-500 hover:text-rose-300"
               >
                 <X className="w-3 h-3" />
               </button>
@@ -477,38 +541,38 @@ export const YouTubeMusicCard: React.FC<YouTubeMusicCardProps> = ({
           <button
             type="button"
             onClick={() => setShowAddPreset((v) => !v)}
-            className="px-3 py-2 rounded-xl bg-kiosk-bg hover:bg-kiosk-card border border-dashed border-kiosk-border text-xs font-semibold text-slate-400 hover:text-rose-300 flex items-center gap-1"
+            className="px-2.5 py-1.5 rounded-xl bg-kiosk-bg hover:bg-kiosk-card border border-dashed border-kiosk-border text-xs font-semibold text-slate-400 hover:text-rose-300 flex items-center gap-1"
           >
-            <Plus className="w-3.5 h-3.5" />
-            <span>פלייליסט חדש</span>
+            <Plus className="w-3 h-3" />
+            <span>פלייליסט</span>
           </button>
         </div>
 
         {showAddPreset && (
-          <form onSubmit={handleAddPreset} className="flex flex-wrap gap-2 pt-1">
+          <form onSubmit={handleAddPreset} className="flex flex-wrap gap-2">
             <input
               type="text"
               value={newLabel}
               onChange={(e) => setNewLabel(e.target.value)}
-              placeholder="שם כפתור (למשל: עומר אדם)"
-              className="w-44 bg-kiosk-bg border border-kiosk-border rounded-xl px-3 py-2 text-xs"
+              placeholder="שם כפתור"
+              className="w-36 bg-kiosk-bg border border-kiosk-border rounded-xl px-2.5 py-1.5 text-xs"
             />
             <input
               type="text"
               value={newQuery}
               onChange={(e) => setNewQuery(e.target.value)}
               placeholder="שם פלייליסט / אמן או קישור YouTube Music..."
-              className="flex-1 min-w-[180px] bg-kiosk-bg border border-kiosk-border rounded-xl px-3 py-2 text-xs"
+              className="flex-1 min-w-[160px] bg-kiosk-bg border border-kiosk-border rounded-xl px-2.5 py-1.5 text-xs"
             />
             <button
               type="submit"
-              className="px-4 py-2 rounded-xl bg-rose-500 text-white font-bold text-xs"
+              className="px-3.5 py-1.5 rounded-xl bg-rose-500 text-white font-bold text-xs"
             >
               שמור
             </button>
           </form>
         )}
       </div>
-    </section>
+    </div>
   );
 };

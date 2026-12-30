@@ -33,6 +33,40 @@ export interface DashboardSettings {
   music?: {
     defaultSpeaker: string;
   };
+  layout?: {
+    widgets: WidgetLayoutItem[];
+  };
+}
+
+export type WidgetId = 'music' | 'shopping' | 'recipes' | 'calendar' | 'climate';
+
+export interface WidgetLayoutItem {
+  id: WidgetId;
+  colSpan: number; // 3..12
+  rowSpan: number; // 1..4
+  visible: boolean;
+}
+
+export interface GoogleAccountState {
+  clientId: string;
+  hasClientSecret: boolean;
+  connected: boolean;
+  email: string;
+  name: string;
+  picture: string;
+  redirectUri?: string;
+}
+
+export interface MusicStatus {
+  mode: string;
+  musicAssistantDomain: string | null;
+  speakers: Array<{
+    entity_id: string;
+    name: string;
+    isMusicAssistant: boolean;
+    state: string;
+  }>;
+  googleAccount: GoogleAccountState;
 }
 
 export interface MusicPreset {
@@ -41,6 +75,8 @@ export interface MusicPreset {
   query: string;
   mediaType: string;
   radio: boolean;
+  itemCount?: number;
+  image?: string;
 }
 
 export interface MusicSearchResult {
@@ -49,6 +85,8 @@ export interface MusicSearchResult {
   subtitle: string;
   mediaType: string;
   uri: string;
+  videoId?: string;
+  playlistId?: string;
   image: string;
 }
 

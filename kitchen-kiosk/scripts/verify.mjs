@@ -161,9 +161,16 @@ try {
   assert.equal(igExtract.extracted.steps.length, 8);
   assert.equal(igExtract.extracted.cookMinutes, 50);
 
-  // Check YouTube Music presets API
+  // Check YouTube Music presets & Google Auth status endpoints
   const presetsRes = await (await fetch(`http://127.0.0.1:${PORT}/api/music/presets`)).json();
   assert.ok(Array.isArray(presetsRes.presets) && presetsRes.presets.length >= 4);
+
+  const googleStatus = await (await fetch(`http://127.0.0.1:${PORT}/api/google/status`)).json();
+  assert.equal(googleStatus.connected, false);
+  assert.ok(googleStatus.redirectUri.endsWith('/api/google/oauth/callback'));
+
+  // Check dynamic layout widget persistence
+  assert.ok(Array.isArray(settings.layout?.widgets) && settings.layout.widgets.length === 5);
 
   console.log('ALL HOME ASSISTANT ADD-ON VERIFICATION CHECKS PASSED!');
 } finally {

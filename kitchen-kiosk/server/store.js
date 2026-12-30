@@ -65,7 +65,26 @@ function createDefaultStore() {
       },
       music: {
         defaultSpeaker: ''
+      },
+      layout: {
+        widgets: [
+          { id: 'music', colSpan: 7, rowSpan: 2, visible: true },
+          { id: 'shopping', colSpan: 5, rowSpan: 2, visible: true },
+          { id: 'recipes', colSpan: 5, rowSpan: 2, visible: true },
+          { id: 'calendar', colSpan: 4, rowSpan: 2, visible: true },
+          { id: 'climate', colSpan: 3, rowSpan: 2, visible: true }
+        ]
       }
+    },
+    googleAuth: {
+      clientId: '',
+      clientSecret: '',
+      accessToken: '',
+      refreshToken: '',
+      expiresAt: 0,
+      email: '',
+      name: '',
+      picture: ''
     },
     musicPresets: [
       {
@@ -370,8 +389,16 @@ export function loadStore() {
           firebase: { ...defaults.settings.firebase, ...(parsed.settings?.firebase || {}) },
           weather: { ...defaults.settings.weather, ...(parsed.settings?.weather || {}) },
           screensaver: { ...defaults.settings.screensaver, ...(parsed.settings?.screensaver || {}) },
-          music: { ...defaults.settings.music, ...(parsed.settings?.music || {}) }
+          music: { ...defaults.settings.music, ...(parsed.settings?.music || {}) },
+          layout: {
+            widgets:
+              Array.isArray(parsed.settings?.layout?.widgets) &&
+              parsed.settings.layout.widgets.length > 0
+                ? parsed.settings.layout.widgets
+                : defaults.settings.layout.widgets
+          }
         },
+        googleAuth: { ...defaults.googleAuth, ...(parsed.googleAuth || {}) },
         musicPresets: Array.isArray(parsed.musicPresets)
           ? parsed.musicPresets
           : defaults.musicPresets

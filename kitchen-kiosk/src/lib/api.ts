@@ -2,11 +2,13 @@ import type {
   CatalogItem,
   DashboardSettings,
   FamilyNote,
+  GoogleAccountState,
   HaEntity,
   ListHeader,
   LocalCalendarEvent,
   MusicPreset,
   MusicSearchResult,
+  MusicStatus,
   Recipe,
   ShoppingItem,
   WeatherData
@@ -63,6 +65,34 @@ export const api = {
       `./api/ha/calendars?start=${encodeURIComponent(startIso)}&end=${encodeURIComponent(endIso)}`
     ),
 
+  getGoogleStatus: () => jsonFetch<GoogleAccountState>('./api/google/status'),
+  saveGoogleCredentials: (clientId: string, clientSecret: string) =>
+    jsonFetch<GoogleAccountState>('./api/google/credentials', {
+      method: 'PUT',
+      body: JSON.stringify({ clientId, clientSecret })
+    }),
+  startGoogleOAuth: () =>
+    jsonFetch<{ authUrl: string; redirectUri: string }>('./api/google/oauth/start', {
+      method: 'POST'
+    }),
+  startGoogleDeviceFlow: () =>
+    jsonFetch<{
+      deviceCode: string;
+      userCode: string;
+      verificationUrl: string;
+      expiresIn: number;
+      interval: number;
+    }>('./api/google/device/start', { method: 'POST' }),
+  pollGoogleDeviceFlow: (deviceCode: string) =>
+    jsonFetch<{ status: 'pending' | 'connected'; account?: GoogleAccountState }>(
+      './api/google/device/poll',
+      { method: 'POST', body: JSON.stringify({ deviceCode }) }
+    ),
+  logoutGoogle: () =>
+    jsonFetch<GoogleAccountState>('./api/google/logout', { method: 'POST' }),
+
+  getMusicStatus: () => jsonFetch<MusicStatus>('./api/music/status'),
+  getMusicPlaylists: () => jsonFetch<{ playlists: MusicPreset[] }>('./api/music/playlists'),
   searchMusic: (query: string) =>
     jsonFetch<{ engine: string; error?: string; results: MusicSearchResult[] }>(
       './api/music/search',
@@ -72,6 +102,7 @@ export const api = {
     entityId: string;
     query: string;
     mediaType?: string;
+    videoId?: string;
     radioMode?: boolean;
   }) =>
     jsonFetch<{ mode: string; engine: string; states: HaEntity[] }>('./api/music/play', {

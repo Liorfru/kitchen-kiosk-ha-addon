@@ -1,39 +1,64 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowRight,
   Calendar,
   ChefHat,
+  Eye,
+  EyeOff,
   Flame,
+  GripVertical,
   Instagram,
+  LayoutGrid,
   Minus,
   Plus,
+  RotateCcw,
   ShoppingCart,
   Snowflake,
   StickyNote,
   Thermometer,
-  Timer,
-  Wind
+  Timer
 } from 'lucide-react';
 import type {
   FamilyNote,
+  GoogleAccountState,
   HaEntity,
   LocalCalendarEvent,
   NavTab,
   Recipe,
   ShoppingItem,
-  WeatherData
+  WidgetId,
+  WidgetLayoutItem
 } from '../types';
-import { WeatherIcon } from './WeatherIcon';
 import { YouTubeMusicCard } from './YouTubeMusicCard';
+
+export const DEFAULT_WIDGETS: WidgetLayoutItem[] = [
+  { id: 'music', colSpan: 7, rowSpan: 2, visible: true },
+  { id: 'shopping', colSpan: 5, rowSpan: 2, visible: true },
+  { id: 'recipes', colSpan: 5, rowSpan: 2, visible: true },
+  { id: 'calendar', colSpan: 4, rowSpan: 2, visible: true },
+  { id: 'climate', colSpan: 3, rowSpan: 2, visible: true }
+];
+
+const WIDGET_LABELS: Record<WidgetId, string> = {
+  music: 'YouTube Music',
+  shopping: 'רשימת קניות',
+  recipes: 'מתכונים',
+  calendar: 'יומן ופתקים',
+  climate: 'מיזוג אוויר'
+};
 
 interface HomeOverviewProps {
   haMode: string;
   haEntities: HaEntity[];
   selectedEntities: string[];
   defaultSpeakerId: string;
+  googleAccount: GoogleAccountState | null;
+  layoutWidgets: WidgetLayoutItem[];
+  onSaveLayout: (widgets: WidgetLayoutItem[]) => void;
   onSelectDefaultSpeaker: (entityId: string) => void;
   onStatesUpdated: (states: HaEntity[]) => void;
   onCallHa: (domain: string, service: string, payload: Record<string, any>) => void;
-  weather: WeatherData | null;
   recipes: Recipe[];
   onOpenRecipe: (recipe: Recipe) => void;
   shoppingItems: ShoppingItem[];
@@ -50,10 +75,12 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
   haEntities,
   selectedEntities,
   defaultSpeakerId,
+  googleAccount,
+  layoutWidgets,
+  onSaveLayout,
   onSelectDefaultSpeaker,
   onStatesUpdated,
   onCallHa,
-  weather,
   recipes,
   onOpenRecipe,
   shoppingItems,
@@ -64,6 +91,19 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
   onNavigate,
   onStartQuickTimer
 }) => {
+  const [editMode, setEditMode] = useState(false);
+  const [draggedId, setDraggedId] = useState<WidgetId | null>(null);
+  const [dragOverId, setDragOverId] = useState<WidgetId | null>(null);
+  const gridRef = useRef<HTMLDivElement | null>(null);
+
+  // Merge stored widgets with defaults in case new widgets were added
+  const widgets: WidgetLayoutItem[] = (() => {
+    const base = layoutWidgets && layoutWidgets.length > 0 ? layoutWidgets : DEFAULT_WIDGETS;
+    const seen = new Set(base.map((w) => w.id));
+    const missing = DEFAULT_WIDGETS.filter((d) => !seen.has(d.id));
+    return [...base, ...missing];
+  })();
+
   const entityById = new Map(haEntities.map((e) => [e.entity_id, e]));
   const hasCustomSelection = selectedEntities.length > 0;
   const chosenEntities = hasCustomSelection
@@ -117,218 +157,248 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
     ...recipes.filter((r) => !r.favorite)
   ].slice(0, 4);
 
-  return (
-    <div className="h-full overflow-y-auto p-5 space-y-5">
-      {/* Row 1: YouTube Music Google Speakers Player + Weather / Climate */}
-      <div className="grid grid-cols-12 gap-5">
+  // --- Dynamic Layout Mutators ---
+  const updateWidget = (id: WidgetId, patch: Partial<WidgetLayoutItem>) => {
+    const next = widgets.map((w) => (w.id === id ? { ...w, ...patch } : w));
+    onSaveLayout(next);
+  };
+
+  const reorderWidgets = (fromId: WidgetId, toId: WidgetId) => {
+    if (fromId === toId) return;
+    const next = [...widgets];
+    const fromIdx = next.findIndex((w) => w.id === fromId);
+    const toIdx = next.findIndex((w) => w.id === toId);
+    if (fromIdx < 0 || toIdx < 0) return;
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    onSaveLayout(next);
+  };
+
+  const stepWidgetOrder = (id: WidgetId, delta: -1 | 1) => {
+    const visibleIds = widgets.filter((w) => w.visible).map((w) => w.id);
+    const pos = visibleIds.indexOf(id);
+    const targetId = visibleIds[pos + delta];
+    if (!targetId) return;
+    reorderWidgets(id, targetId);
+  };
+
+  // Pointer-based corner resize (works on touchscreens & mouse!)
+  const startCornerResize = (widget: WidgetLayoutItem, e: React.PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startCol = widget.colSpan;
+    const startRow = widget.rowSpan;
+    const gridWidth = gridRef.current?.clientWidth || 1200;
+    const colWidth = gridWidth / 12;
+    const rowHeight = 180;
+
+    let lastCol = startCol;
+    let lastRow = startRow;
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      const nextCol = Math.max(3, Math.min(12, Math.round(startCol + dx / colWidth)));
+      const nextRow = Math.max(1, Math.min(4, Math.round(startRow + dy / rowHeight)));
+      if (nextCol !== lastCol || nextRow !== lastRow) {
+        lastCol = nextCol;
+        lastRow = nextRow;
+        updateWidget(widget.id, { colSpan: nextCol, rowSpan: nextRow });
+      }
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const renderWidgetBody = (id: WidgetId) => {
+    if (id === 'music') {
+      return (
         <YouTubeMusicCard
           haMode={haMode}
           speakers={speakers}
           defaultSpeakerId={defaultSpeakerId}
+          googleAccount={googleAccount}
           onSelectDefaultSpeaker={onSelectDefaultSpeaker}
           onCallHa={onCallHa}
           onStatesUpdated={onStatesUpdated}
+          onOpenSettings={() => onNavigate('settings')}
         />
+      );
+    }
 
-        {/* Weather + Main AC Climate (5 cols) */}
-        <section className="col-span-12 lg:col-span-5 flex flex-col gap-5">
-          {/* Weather Card */}
-          <div className="bg-kiosk-surface border border-kiosk-border rounded-2xl p-5">
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-xs uppercase tracking-wider text-slate-400">
-                  {weather?.city || 'Tel Aviv'}
-                </div>
-                <div className="flex items-baseline gap-2 mt-1">
-                  <span className="text-4xl font-bold tabular-nums">
-                    {weather?.current.temp ?? '--'}°C
-                  </span>
-                  <span className="text-sm text-slate-400">
-                    מרגיש {weather?.current.feelsLike ?? '--'}°C
-                  </span>
-                </div>
-                <div className="text-sm text-slate-300 mt-1">{weather?.current.label || '...'}</div>
-              </div>
-              <div className="flex flex-col items-end gap-2">
-                <WeatherIcon icon={weather?.current.icon} className="w-12 h-12" />
-                <div className="flex items-center gap-3 text-xs text-slate-400">
-                  <span className="flex items-center gap-1">
-                    <Wind className="w-3.5 h-3.5" />
-                    {weather?.current.windKmh ?? 0} km/h
-                  </span>
-                  <span>💧 {weather?.current.humidity ?? 0}%</span>
-                </div>
-              </div>
+    if (id === 'climate') {
+      const cl = climates[0];
+      if (!cl) {
+        return (
+          <div dir="rtl" className="h-full flex flex-col items-center justify-center text-center gap-2 text-slate-400">
+            <Thermometer className="w-8 h-8 text-teal-400/60" />
+            <div className="text-sm">לא נמצא מזגן (climate) ב-Home Assistant</div>
+            <button
+              onClick={() => onNavigate('settings')}
+              className="text-xs px-3 py-1.5 rounded-lg bg-kiosk-card border border-kiosk-border text-teal-300"
+            >
+              בחר אביזר בהגדרות
+            </button>
+          </div>
+        );
+      }
+      return (
+        <div className="h-full flex flex-col justify-between gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm text-slate-300 font-semibold min-w-0">
+              <Thermometer className="w-4 h-4 text-teal-400 shrink-0" />
+              <span className="truncate">{cl.attributes?.friendly_name || cl.entity_id}</span>
             </div>
-
-            {weather?.hourly && weather.hourly.length > 0 && (
-              <div className="grid grid-cols-5 gap-2 mt-4 pt-3 border-t border-kiosk-border/70">
-                {weather.hourly.slice(0, 5).map((h) => (
-                  <div
-                    key={h.time}
-                    className="bg-kiosk-card rounded-xl py-2 px-1 text-center flex flex-col items-center gap-1"
-                  >
-                    <span className="text-xs text-slate-400 font-mono">{h.time}</span>
-                    <WeatherIcon icon={h.icon} className="w-4 h-4" />
-                    <span className="text-sm font-semibold">{h.temp}°</span>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
 
-          {/* Primary Climate Card */}
-          {climates[0] && (
-            <div className="bg-kiosk-surface border border-kiosk-border rounded-2xl p-5 flex items-center justify-between gap-4">
-              <div>
-                <div className="flex items-center gap-2 text-sm text-slate-400">
-                  <Thermometer className="w-4 h-4 text-teal-400" />
-                  <span>{climates[0].attributes?.friendly_name || climates[0].entity_id}</span>
-                </div>
-                <div className="flex items-baseline gap-3 mt-1.5">
-                  <span className="text-3xl font-bold tabular-nums text-teal-300">
-                    {climates[0].attributes?.temperature ?? 22}°C
-                  </span>
-                  <span className="text-sm text-slate-400">
-                    כעת {climates[0].attributes?.current_temperature ?? '--'}°C
-                  </span>
-                </div>
-                <div className="flex gap-2 mt-3">
-                  {(['off', 'cool', 'heat'] as const).map((mode) => {
-                    const active = climates[0].state === mode;
-                    return (
-                      <button
-                        key={mode}
-                        onClick={() =>
-                          onCallHa('climate', 'set_hvac_mode', {
-                            entity_id: climates[0].entity_id,
-                            hvac_mode: mode
-                          })
-                        }
-                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 border ${
-                          active
-                            ? mode === 'heat'
-                              ? 'bg-orange-500/20 border-orange-400 text-orange-200'
-                              : mode === 'cool'
-                                ? 'bg-sky-500/20 border-sky-400 text-sky-200'
-                                : 'bg-slate-600/40 border-slate-400 text-slate-100'
-                            : 'bg-kiosk-card border-kiosk-border text-slate-400'
-                        }`}
-                      >
-                        {mode === 'cool' && <Snowflake className="w-3.5 h-3.5" />}
-                        {mode === 'heat' && <Flame className="w-3.5 h-3.5" />}
-                        <span className="uppercase">{mode}</span>
-                      </button>
-                    );
-                  })}
-                </div>
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="text-4xl font-bold tabular-nums text-teal-300">
+                {cl.attributes?.temperature ?? 22}°C
               </div>
-
-              <div className="flex flex-col gap-2">
-                <button
-                  onClick={() =>
-                    onCallHa('climate', 'set_temperature', {
-                      entity_id: climates[0].entity_id,
-                      temperature: Math.min(30, (climates[0].attributes?.temperature ?? 22) + 1)
-                    })
-                  }
-                  className="w-12 h-12 rounded-xl bg-kiosk-card hover:bg-kiosk-cardHover border border-kiosk-border flex items-center justify-center active:scale-95"
-                  aria-label="Increase temperature"
-                >
-                  <Plus className="w-5 h-5" />
-                </button>
-                <button
-                  onClick={() =>
-                    onCallHa('climate', 'set_temperature', {
-                      entity_id: climates[0].entity_id,
-                      temperature: Math.max(16, (climates[0].attributes?.temperature ?? 22) - 1)
-                    })
-                  }
-                  className="w-12 h-12 rounded-xl bg-kiosk-card hover:bg-kiosk-cardHover border border-kiosk-border flex items-center justify-center active:scale-95"
-                  aria-label="Decrease temperature"
-                >
-                  <Minus className="w-5 h-5" />
-                </button>
+              <div className="text-xs text-slate-400 mt-1">
+                כעת {cl.attributes?.current_temperature ?? '--'}°C
               </div>
             </div>
-          )}
-        </section>
-      </div>
+            <div className="flex flex-col gap-2">
+              <button
+                onClick={() =>
+                  onCallHa('climate', 'set_temperature', {
+                    entity_id: cl.entity_id,
+                    temperature: Math.min(30, (cl.attributes?.temperature ?? 22) + 1)
+                  })
+                }
+                className="w-12 h-11 rounded-xl bg-kiosk-card hover:bg-kiosk-cardHover border border-kiosk-border flex items-center justify-center active:scale-95"
+              >
+                <Plus className="w-5 h-5" />
+              </button>
+              <button
+                onClick={() =>
+                  onCallHa('climate', 'set_temperature', {
+                    entity_id: cl.entity_id,
+                    temperature: Math.max(16, (cl.attributes?.temperature ?? 22) - 1)
+                  })
+                }
+                className="w-12 h-11 rounded-xl bg-kiosk-card hover:bg-kiosk-cardHover border border-kiosk-border flex items-center justify-center active:scale-95"
+              >
+                <Minus className="w-5 h-5" />
+              </button>
+            </div>
+          </div>
 
-      {/* Row 2: Recipes Strip + Shopping List Preview + Calendar/Notes */}
-      <div className="grid grid-cols-12 gap-5">
-        {/* Wife's Recipes Quick Access (5 cols) */}
-        <section className="col-span-12 lg:col-span-5 bg-kiosk-surface border border-kiosk-border rounded-2xl p-5 flex flex-col gap-3.5">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap gap-1.5">
+            {(['off', 'cool', 'heat'] as const).map((mode) => {
+              const active = cl.state === mode;
+              return (
+                <button
+                  key={mode}
+                  onClick={() =>
+                    onCallHa('climate', 'set_hvac_mode', {
+                      entity_id: cl.entity_id,
+                      hvac_mode: mode
+                    })
+                  }
+                  className={`flex-1 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 border ${
+                    active
+                      ? mode === 'heat'
+                        ? 'bg-orange-500/20 border-orange-400 text-orange-200'
+                        : mode === 'cool'
+                          ? 'bg-sky-500/20 border-sky-400 text-sky-200'
+                          : 'bg-slate-600/40 border-slate-400 text-slate-100'
+                      : 'bg-kiosk-card border-kiosk-border text-slate-400'
+                  }`}
+                >
+                  {mode === 'cool' && <Snowflake className="w-3.5 h-3.5" />}
+                  {mode === 'heat' && <Flame className="w-3.5 h-3.5" />}
+                  <span className="uppercase">{mode}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
+    if (id === 'recipes') {
+      return (
+        <div className="h-full flex flex-col gap-3 overflow-hidden">
+          <div className="flex items-center justify-between shrink-0">
             <div className="flex items-center gap-2">
               <ChefHat className="w-5 h-5 text-amber-400" />
-              <h2 className="text-lg font-semibold">מתכונים · Recipes</h2>
+              <h2 className="text-base font-bold">מתכונים · Recipes</h2>
             </div>
             <button
               onClick={() => onNavigate('recipes')}
-              className="text-sm text-amber-400 hover:text-amber-300 font-medium px-3 py-1.5 rounded-lg bg-amber-500/10"
+              className="text-xs text-amber-400 hover:text-amber-300 font-medium px-2.5 py-1 rounded-lg bg-amber-500/10"
             >
-              כל המתכונים ({recipes.length}) ←
+              הכל ({recipes.length}) ←
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="flex-1 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2.5 content-start">
             {pinnedRecipes.map((r) => (
               <button
                 key={r.id}
                 onClick={() => onOpenRecipe(r)}
                 dir="rtl"
-                className="bg-kiosk-card hover:bg-kiosk-cardHover border border-kiosk-border rounded-xl p-3.5 text-right flex flex-col justify-between min-h-[104px] transition-colors"
+                className="bg-kiosk-card hover:bg-kiosk-cardHover border border-kiosk-border rounded-xl p-3 text-right flex flex-col justify-between min-h-[86px] transition-colors"
               >
                 <div className="flex items-center justify-between gap-2 w-full">
                   {r.sourceType === 'instagram' ? (
-                    <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-pink-500/15 text-pink-300 border border-pink-500/30">
+                    <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-pink-500/15 text-pink-300 border border-pink-500/30">
                       <Instagram className="w-3 h-3" /> Reel
                     </span>
                   ) : (
-                    <span className="text-xs px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300">
+                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300">
                       {r.tags[0] || 'מתכון'}
                     </span>
                   )}
                   {r.cookMinutes > 0 && (
-                    <span className="text-xs text-slate-400">{r.cookMinutes} דק׳</span>
+                    <span className="text-[11px] text-slate-400">{r.cookMinutes} דק׳</span>
                   )}
                 </div>
-                <div className="font-semibold text-sm text-slate-100 line-clamp-2 mt-2">
+                <div className="font-semibold text-sm text-slate-100 line-clamp-2 mt-1.5">
                   {r.title}
                 </div>
               </button>
             ))}
           </div>
 
-          {/* 1-Tap Quick Kitchen Timers */}
-          <div className="pt-2 border-t border-kiosk-border/70 flex items-center justify-between gap-2 flex-wrap">
-            <span className="text-xs text-slate-400 flex items-center gap-1.5">
-              <Timer className="w-4 h-4 text-amber-400" /> טיימר מהיר:
+          <div className="pt-2 border-t border-kiosk-border/70 flex items-center justify-between gap-2 flex-wrap shrink-0">
+            <span className="text-xs text-slate-400 flex items-center gap-1">
+              <Timer className="w-3.5 h-3.5 text-amber-400" /> טיימר מהיר:
             </span>
-            <div className="flex gap-2">
+            <div className="flex gap-1.5">
               {[5, 10, 15, 25].map((min) => (
                 <button
                   key={min}
                   onClick={() => onStartQuickTimer(`טיימר ${min} דק׳`, min * 60)}
-                  className="px-3 py-1.5 rounded-lg bg-kiosk-card hover:bg-amber-500/20 border border-kiosk-border text-xs font-semibold text-amber-200"
+                  className="px-2.5 py-1 rounded-lg bg-kiosk-card hover:bg-amber-500/20 border border-kiosk-border text-xs font-semibold text-amber-200"
                 >
                   {min}m
                 </button>
               ))}
             </div>
           </div>
-        </section>
+        </div>
+      );
+    }
 
-        {/* Shopping List Synced Widget (4 cols) */}
-        <section
-          dir="rtl"
-          className="col-span-12 lg:col-span-4 bg-kiosk-surface border border-kiosk-border rounded-2xl p-5 flex flex-col gap-3"
-        >
-          <div className="flex items-center justify-between">
+    if (id === 'shopping') {
+      return (
+        <div dir="rtl" className="h-full flex flex-col gap-3 overflow-hidden">
+          <div className="flex items-center justify-between shrink-0">
             <div className="flex items-center gap-2">
               <ShoppingCart className="w-5 h-5 text-emerald-400" />
-              <h2 className="text-lg font-semibold">רשימת קניות</h2>
+              <h2 className="text-base font-bold">רשימת קניות</h2>
             </div>
             <button
               onClick={() => onNavigate('shopping')}
@@ -340,17 +410,17 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
             </button>
           </div>
 
-          <div className="flex-1 space-y-2 overflow-y-auto max-h-[210px]">
+          <div className="flex-1 space-y-2 overflow-y-auto">
             {activeShopping.length === 0 ? (
               <div className="text-sm text-slate-400 py-6 text-center">
                 רשימת הקניות ריקה — הכל בבית! 🎉
               </div>
             ) : (
-              activeShopping.slice(0, 6).map((item) => (
+              activeShopping.slice(0, 8).map((item) => (
                 <div
                   key={item.id}
                   onClick={() => onNavigate('shopping')}
-                  className="flex items-center justify-between bg-kiosk-card rounded-xl px-3.5 py-2.5 border border-kiosk-border cursor-pointer hover:bg-kiosk-cardHover"
+                  className="flex items-center justify-between bg-kiosk-card rounded-xl px-3.5 py-2 border border-kiosk-border cursor-pointer hover:bg-kiosk-cardHover"
                 >
                   <span className="text-sm font-medium text-slate-100 truncate">{item.name}</span>
                   {item.quantity && (
@@ -363,58 +433,54 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
 
           <button
             onClick={() => onNavigate('shopping')}
-            className="w-full py-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-sm font-semibold"
+            className="w-full py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-semibold shrink-0"
           >
             פתח רשימת קניות מלאה ({activeShopping.length})
           </button>
-        </section>
+        </div>
+      );
+    }
 
-        {/* Calendar & Fridge Notes (3 cols) */}
-        <section
-          dir="rtl"
-          className="col-span-12 lg:col-span-3 bg-kiosk-surface border border-kiosk-border rounded-2xl p-5 flex flex-col gap-3"
-        >
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Calendar className="w-5 h-5 text-indigo-400" />
-              <h2 className="text-lg font-semibold">יומן ופתקים</h2>
-            </div>
-            <button
-              onClick={() => onNavigate('calendar')}
-              className="text-xs text-indigo-300 hover:text-indigo-200"
-            >
-              עוד ←
-            </button>
+    // calendar & notes
+    return (
+      <div dir="rtl" className="h-full flex flex-col gap-3 overflow-hidden">
+        <div className="flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2">
+            <Calendar className="w-5 h-5 text-indigo-400" />
+            <h2 className="text-base font-bold">יומן ופתקים</h2>
           </div>
+          <button
+            onClick={() => onNavigate('calendar')}
+            className="text-xs text-indigo-300 hover:text-indigo-200"
+          >
+            עוד ←
+          </button>
+        </div>
 
-          <div className="space-y-2">
-            {combinedEvents.length === 0 ? (
-              <div className="text-xs text-slate-400 py-2">אין אירועים קרובים</div>
-            ) : (
-              combinedEvents.slice(0, 3).map((ev) => (
-                <div
-                  key={ev.id}
-                  className="bg-kiosk-card rounded-xl px-3 py-2 border border-kiosk-border"
-                >
-                  <div className="flex items-center justify-between text-xs text-indigo-300 font-mono">
-                    <span>{ev.date === todayStr ? 'היום' : ev.date.slice(5)}</span>
-                    <span>{ev.time}</span>
-                  </div>
-                  <div className="text-sm font-medium text-slate-100 mt-0.5 truncate">
-                    {ev.title}
-                  </div>
+        <div className="flex-1 overflow-y-auto space-y-2.5">
+          {combinedEvents.length === 0 ? (
+            <div className="text-xs text-slate-400 py-1">אין אירועים קרובים</div>
+          ) : (
+            combinedEvents.slice(0, 3).map((ev) => (
+              <div
+                key={ev.id}
+                className="bg-kiosk-card rounded-xl px-3 py-2 border border-kiosk-border"
+              >
+                <div className="flex items-center justify-between text-xs text-indigo-300 font-mono">
+                  <span>{ev.date === todayStr ? 'היום' : ev.date.slice(5)}</span>
+                  <span>{ev.time}</span>
                 </div>
-              ))
-            )}
-          </div>
+                <div className="text-sm font-medium text-slate-100 mt-0.5 truncate">
+                  {ev.title}
+                </div>
+              </div>
+            ))
+          )}
 
           {notes.length > 0 && (
             <div className="pt-2 border-t border-kiosk-border/70 space-y-2">
               {notes.slice(0, 4).map((n) => {
-                const styleMap: Record<
-                  FamilyNote['color'],
-                  { card: string; icon: string }
-                > = {
+                const styleMap: Record<FamilyNote['color'], { card: string; icon: string }> = {
                   amber: {
                     card: 'bg-amber-500/15 border-amber-500/40 text-amber-100',
                     icon: 'text-amber-400'
@@ -463,7 +529,199 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
               ))}
             </div>
           )}
-        </section>
+        </div>
+      </div>
+    );
+  };
+
+  const visibleWidgets = widgets.filter((w) => w.visible);
+
+  return (
+    <div className="h-full overflow-y-auto p-4 space-y-3">
+      {/* Compact Dynamic Layout Toolbar */}
+      <div dir="rtl" className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            onClick={() => setEditMode((v) => !v)}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-colors ${
+              editMode
+                ? 'bg-amber-500 text-slate-950 border-amber-400'
+                : 'bg-kiosk-surface hover:bg-kiosk-card border-kiosk-border text-slate-300'
+            }`}
+          >
+            <LayoutGrid className="w-3.5 h-3.5" />
+            <span>{editMode ? 'סיום עריכת פריסה ✓' : 'ערוך פריסה (גרירה ושינוי גודל)'}</span>
+          </button>
+
+          {editMode && (
+            <>
+              <button
+                onClick={() => onSaveLayout(DEFAULT_WIDGETS)}
+                className="px-3 py-2 rounded-xl bg-kiosk-surface hover:bg-kiosk-card border border-kiosk-border text-xs text-slate-300 flex items-center gap-1"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>אפס פריסה</span>
+              </button>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {widgets.map((w) => (
+                  <button
+                    key={w.id}
+                    onClick={() => updateWidget(w.id, { visible: !w.visible })}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1 ${
+                      w.visible
+                        ? 'bg-teal-500/15 border-teal-500/40 text-teal-200'
+                        : 'bg-kiosk-bg border-kiosk-border text-slate-500'
+                    }`}
+                  >
+                    {w.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                    <span>{WIDGET_LABELS[w.id]}</span>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+
+        {editMode && (
+          <span className="text-xs text-amber-300">
+            גרור ווידג׳ט כדי להחליף מיקום, או גרור את הפינה לשינוי גודל
+          </span>
+        )}
+      </div>
+
+      {/* 12-Column Dynamic Draggable & Resizable Widget Grid */}
+      <div
+        ref={gridRef}
+        className="grid grid-cols-12 gap-4 auto-rows-[175px]"
+      >
+        {visibleWidgets.map((w) => {
+          const isDragOver = dragOverId === w.id && draggedId && draggedId !== w.id;
+          return (
+            <div
+              key={w.id}
+              draggable={editMode}
+              onDragStart={() => editMode && setDraggedId(w.id)}
+              onDragOver={(e) => {
+                if (!editMode) return;
+                e.preventDefault();
+                if (dragOverId !== w.id) setDragOverId(w.id);
+              }}
+              onDrop={(e) => {
+                if (!editMode) return;
+                e.preventDefault();
+                if (draggedId && draggedId !== w.id) {
+                  reorderWidgets(draggedId, w.id);
+                }
+                setDraggedId(null);
+                setDragOverId(null);
+              }}
+              onDragEnd={() => {
+                setDraggedId(null);
+                setDragOverId(null);
+              }}
+              style={{
+                gridColumn: `span ${Math.max(3, Math.min(12, w.colSpan))} / span ${Math.max(
+                  3,
+                  Math.min(12, w.colSpan)
+                )}`,
+                gridRow: `span ${Math.max(1, Math.min(4, w.rowSpan))} / span ${Math.max(
+                  1,
+                  Math.min(4, w.rowSpan)
+                )}`
+              }}
+              className={`relative bg-kiosk-surface rounded-2xl p-4 border flex flex-col overflow-hidden transition-all ${
+                editMode
+                  ? isDragOver
+                    ? 'border-amber-400 border-2 ring-2 ring-amber-400/30'
+                    : 'border-dashed border-amber-500/60'
+                  : 'border-kiosk-border'
+              }`}
+            >
+              {/* Edit Mode Floating Controls (Drag, Reorder Arrows, Width/Height Steppers) */}
+              {editMode && (
+                <div
+                  dir="rtl"
+                  className="mb-2 pb-2 border-b border-amber-500/30 flex items-center justify-between gap-2 flex-wrap shrink-0"
+                >
+                  <div className="flex items-center gap-1.5 text-amber-300 font-bold text-xs cursor-grab active:cursor-grabbing">
+                    <GripVertical className="w-4 h-4" />
+                    <span>{WIDGET_LABELS[w.id]}</span>
+                    <span className="font-mono text-[11px] bg-amber-500/20 px-1.5 py-0.5 rounded">
+                      {w.colSpan}×{w.rowSpan}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => stepWidgetOrder(w.id, -1)}
+                      className="p-1.5 rounded-lg bg-kiosk-card border border-kiosk-border text-slate-200"
+                      title="הזז קדימה"
+                    >
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => stepWidgetOrder(w.id, 1)}
+                      className="p-1.5 rounded-lg bg-kiosk-card border border-kiosk-border text-slate-200"
+                      title="הזז אחורה"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                    </button>
+
+                    <span className="text-[10px] text-slate-400 px-1">רוחב</span>
+                    <button
+                      type="button"
+                      onClick={() => updateWidget(w.id, { colSpan: Math.max(3, w.colSpan - 1) })}
+                      className="w-7 h-7 rounded-lg bg-kiosk-card border border-kiosk-border text-xs font-bold"
+                    >
+                      -
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateWidget(w.id, { colSpan: Math.min(12, w.colSpan + 1) })}
+                      className="w-7 h-7 rounded-lg bg-kiosk-card border border-kiosk-border text-xs font-bold"
+                    >
+                      +
+                    </button>
+
+                    <span className="text-[10px] text-slate-400 px-1">גובה</span>
+                    <button
+                      type="button"
+                      onClick={() => updateWidget(w.id, { rowSpan: Math.max(1, w.rowSpan - 1) })}
+                      className="w-7 h-7 rounded-lg bg-kiosk-card border border-kiosk-border text-xs font-bold"
+                    >
+                      -
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateWidget(w.id, { rowSpan: Math.min(4, w.rowSpan + 1) })}
+                      className="w-7 h-7 rounded-lg bg-kiosk-card border border-kiosk-border text-xs font-bold"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Widget Content */}
+              <div className={`flex-1 min-h-0 overflow-hidden ${editMode ? 'opacity-80' : ''}`}>
+                {renderWidgetBody(w.id)}
+              </div>
+
+              {/* Touch-Friendly Corner Resize Handle */}
+              {editMode && (
+                <div
+                  onPointerDown={(e) => startCornerResize(w, e)}
+                  title="גרור לשינוי גודל"
+                  className="absolute bottom-1 right-1 w-8 h-8 rounded-tl-xl bg-amber-500/30 hover:bg-amber-500/60 border border-amber-400 cursor-nwse-resize flex items-center justify-center touch-none"
+                >
+                  <div className="w-2.5 h-2.5 border-r-2 border-b-2 border-amber-200" />
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
     </div>
   );
