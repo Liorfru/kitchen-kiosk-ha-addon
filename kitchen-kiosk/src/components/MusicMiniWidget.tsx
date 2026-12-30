@@ -1,9 +1,11 @@
 import React, { useMemo } from 'react';
 import {
   Disc3,
+  Minus,
   Music,
   Pause,
   Play,
+  Plus,
   SkipBack,
   SkipForward,
   Speaker,
@@ -135,71 +137,123 @@ export const MusicMiniWidget: React.FC<MusicMiniWidgetProps> = ({
         </div>
       </button>
 
-      {/* GIANT Touch Buttons: Previous | Play/Pause | Next | Mute */}
+      {/* GIANT Touch Buttons: Previous | Play/Pause | Next | Mute + Volume Control */}
       {activeSpeaker && (
-        <div dir="ltr" className="grid grid-cols-4 gap-2.5">
-          <button
-            onClick={() =>
-              onCallHa('media_player', 'media_previous_track', {
-                entity_id: activeSpeaker.entity_id
-              })
-            }
-            className="h-16 rounded-2xl bg-kiosk-card hover:bg-kiosk-cardHover border border-kiosk-border flex flex-col items-center justify-center gap-1 active:scale-95 text-slate-100"
-            title="שיר קודם"
-          >
-            <SkipBack className="w-6 h-6" />
-            <span className="text-[11px] text-slate-400 font-medium">הקודם</span>
-          </button>
+        <div className="space-y-2.5">
+          <div dir="ltr" className="grid grid-cols-4 gap-2.5">
+            <button
+              onClick={() =>
+                onCallHa('media_player', 'media_previous_track', {
+                  entity_id: activeSpeaker.entity_id
+                })
+              }
+              className="h-14 rounded-2xl bg-kiosk-card hover:bg-kiosk-cardHover border border-kiosk-border flex flex-col items-center justify-center gap-0.5 active:scale-95 text-slate-100"
+              title="שיר קודם"
+            >
+              <SkipBack className="w-5 h-5" />
+              <span className="text-[10px] text-slate-400 font-medium">הקודם</span>
+            </button>
 
-          <button
-            onClick={() =>
-              onCallHa('media_player', 'media_play_pause', {
-                entity_id: activeSpeaker.entity_id
-              })
-            }
-            className="h-16 rounded-2xl bg-rose-500 hover:bg-rose-400 text-white flex flex-col items-center justify-center gap-1 active:scale-95 shadow-lg"
-            title={isPlaying ? 'השהה' : 'נגן'}
-          >
-            {isPlaying ? <Pause className="w-7 h-7" /> : <Play className="w-7 h-7 ml-0.5" />}
-            <span className="text-[11px] font-bold">{isPlaying ? 'השהה' : 'נגן'}</span>
-          </button>
+            <button
+              onClick={() =>
+                onCallHa('media_player', 'media_play_pause', {
+                  entity_id: activeSpeaker.entity_id
+                })
+              }
+              className="h-14 rounded-2xl bg-rose-500 hover:bg-rose-400 text-white flex flex-col items-center justify-center gap-0.5 active:scale-95 shadow-lg"
+              title={isPlaying ? 'השהה' : 'נגן'}
+            >
+              {isPlaying ? <Pause className="w-6 h-6" /> : <Play className="w-6 h-6 ml-0.5" />}
+              <span className="text-[10px] font-bold">{isPlaying ? 'השהה' : 'נגן'}</span>
+            </button>
 
-          <button
-            onClick={() =>
-              onCallHa('media_player', 'media_next_track', {
-                entity_id: activeSpeaker.entity_id
-              })
-            }
-            className="h-16 rounded-2xl bg-kiosk-card hover:bg-kiosk-cardHover border border-kiosk-border flex flex-col items-center justify-center gap-1 active:scale-95 text-slate-100"
-            title="שיר הבא"
-          >
-            <SkipForward className="w-6 h-6" />
-            <span className="text-[11px] text-slate-400 font-medium">הבא</span>
-          </button>
+            <button
+              onClick={() =>
+                onCallHa('media_player', 'media_next_track', {
+                  entity_id: activeSpeaker.entity_id
+                })
+              }
+              className="h-14 rounded-2xl bg-kiosk-card hover:bg-kiosk-cardHover border border-kiosk-border flex flex-col items-center justify-center gap-0.5 active:scale-95 text-slate-100"
+              title="שיר הבא"
+            >
+              <SkipForward className="w-5 h-5" />
+              <span className="text-[10px] text-slate-400 font-medium">הבא</span>
+            </button>
 
-          <button
-            onClick={() =>
-              onCallHa('media_player', 'volume_mute', {
-                entity_id: activeSpeaker.entity_id,
-                is_volume_muted: !isMuted
-              })
-            }
-            className={`h-16 rounded-2xl border flex flex-col items-center justify-center gap-1 active:scale-95 ${
-              isMuted
-                ? 'bg-rose-500/20 border-rose-400 text-rose-200'
-                : 'bg-kiosk-card hover:bg-kiosk-cardHover border-kiosk-border text-slate-100'
-            }`}
-            title="השתק"
+            <button
+              onClick={() =>
+                onCallHa('media_player', 'volume_mute', {
+                  entity_id: activeSpeaker.entity_id,
+                  is_volume_muted: !isMuted
+                })
+              }
+              className={`h-14 rounded-2xl border flex flex-col items-center justify-center gap-0.5 active:scale-95 ${
+                isMuted
+                  ? 'bg-rose-500/20 border-rose-400 text-rose-200'
+                  : 'bg-kiosk-card hover:bg-kiosk-cardHover border-kiosk-border text-slate-100'
+              }`}
+              title="השתק"
+            >
+              {isMuted || volumeLevel === 0 ? (
+                <VolumeX className="w-5 h-5 text-rose-400" />
+              ) : (
+                <Volume2 className="w-5 h-5" />
+              )}
+              <span className="text-[10px] text-slate-400 font-medium">
+                {isMuted ? 'מושתק' : 'מיוט'}
+              </span>
+            </button>
+          </div>
+
+          {/* Touch Volume Bar (- / Slider / + / %) */}
+          <div
+            dir="ltr"
+            className="flex items-center gap-2 bg-kiosk-card border border-kiosk-border rounded-xl px-2.5 py-2"
           >
-            {isMuted || volumeLevel === 0 ? (
-              <VolumeX className="w-6 h-6 text-rose-400" />
-            ) : (
-              <Volume2 className="w-6 h-6" />
-            )}
-            <span className="text-[11px] text-slate-400 font-medium">
-              {isMuted ? 'מושתק' : 'מיוט'}
+            <button
+              onClick={() =>
+                onCallHa('media_player', 'volume_set', {
+                  entity_id: activeSpeaker.entity_id,
+                  volume_level: Math.max(0, Math.round((volumeLevel - 0.05) * 100) / 100)
+                })
+              }
+              className="w-8 h-8 rounded-lg bg-kiosk-surface hover:bg-kiosk-cardHover border border-kiosk-border flex items-center justify-center text-slate-200 active:scale-95 shrink-0"
+              title="הנמך ווליום"
+            >
+              <Minus className="w-4 h-4" />
+            </button>
+
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={isMuted ? 0 : Math.round(volumeLevel * 100)}
+              onChange={(e) =>
+                onCallHa('media_player', 'volume_set', {
+                  entity_id: activeSpeaker.entity_id,
+                  volume_level: Number(e.target.value) / 100
+                })
+              }
+              className="kiosk-slider flex-1"
+            />
+
+            <button
+              onClick={() =>
+                onCallHa('media_player', 'volume_set', {
+                  entity_id: activeSpeaker.entity_id,
+                  volume_level: Math.min(1, Math.round((volumeLevel + 0.05) * 100) / 100)
+                })
+              }
+              className="w-8 h-8 rounded-lg bg-kiosk-surface hover:bg-kiosk-cardHover border border-kiosk-border flex items-center justify-center text-slate-200 active:scale-95 shrink-0"
+              title="הגבר ווליום"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+
+            <span className="text-xs font-mono font-bold text-slate-300 w-9 text-right shrink-0">
+              {isMuted ? '0%' : `${Math.round(volumeLevel * 100)}%`}
             </span>
-          </button>
+          </div>
         </div>
       )}
     </div>
