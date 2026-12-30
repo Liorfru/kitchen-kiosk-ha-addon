@@ -68,11 +68,11 @@ function createDefaultStore() {
       },
       layout: {
         widgets: [
-          { id: 'music', colSpan: 7, rowSpan: 2, visible: true },
-          { id: 'shopping', colSpan: 5, rowSpan: 2, visible: true },
-          { id: 'recipes', colSpan: 5, rowSpan: 2, visible: true },
-          { id: 'calendar', colSpan: 4, rowSpan: 2, visible: true },
-          { id: 'climate', colSpan: 3, rowSpan: 2, visible: true }
+          { id: 'music', colSpan: 10, rowSpan: 4, visible: true },
+          { id: 'shopping', colSpan: 14, rowSpan: 6, visible: true },
+          { id: 'recipes', colSpan: 10, rowSpan: 6, visible: true },
+          { id: 'calendar', colSpan: 8, rowSpan: 6, visible: true },
+          { id: 'climate', colSpan: 6, rowSpan: 4, visible: true }
         ]
       }
     },

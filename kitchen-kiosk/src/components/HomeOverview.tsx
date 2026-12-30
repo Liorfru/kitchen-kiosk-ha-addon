@@ -32,13 +32,51 @@ import type {
 } from '../types';
 import { MusicMiniWidget } from './MusicMiniWidget';
 
+// Fine-grained 24-column x 48px-row dense grid (~4% width steps, 60px height steps)
+export const GRID_COLS = 24;
+export const MIN_COL_SPAN = 4;
+export const MAX_COL_SPAN = 24;
+export const ROW_UNIT_PX = 48;
+export const ROW_GAP_PX = 12;
+export const MIN_ROW_SPAN = 3;
+export const MAX_ROW_SPAN = 16;
+
 export const DEFAULT_WIDGETS: WidgetLayoutItem[] = [
-  { id: 'music', colSpan: 5, rowSpan: 1, visible: true },
-  { id: 'shopping', colSpan: 7, rowSpan: 2, visible: true },
-  { id: 'recipes', colSpan: 5, rowSpan: 2, visible: true },
-  { id: 'calendar', colSpan: 4, rowSpan: 2, visible: true },
-  { id: 'climate', colSpan: 3, rowSpan: 2, visible: true }
+  { id: 'music', colSpan: 10, rowSpan: 4, visible: true },
+  { id: 'shopping', colSpan: 14, rowSpan: 6, visible: true },
+  { id: 'recipes', colSpan: 10, rowSpan: 6, visible: true },
+  { id: 'calendar', colSpan: 8, rowSpan: 6, visible: true },
+  { id: 'climate', colSpan: 6, rowSpan: 4, visible: true }
 ];
+
+/**
+ * Seamlessly migrates older 12-col x 175px-row saved layouts to the fine 24-col x 48px-row scale.
+ */
+function normalizeToFineGrid(raw: WidgetLayoutItem[]): WidgetLayoutItem[] {
+  const base = raw && raw.length > 0 ? raw : DEFAULT_WIDGETS;
+  const maxCol = Math.max(...base.map((w) => w.colSpan || 0));
+  const maxRow = Math.max(...base.map((w) => w.rowSpan || 0));
+  const isLegacy12Col = maxCol <= 12 && maxRow <= 4;
+
+  const migrated = base.map((w) => {
+    if (!isLegacy12Col) {
+      return {
+        ...w,
+        colSpan: Math.max(MIN_COL_SPAN, Math.min(MAX_COL_SPAN, Math.round(w.colSpan))),
+        rowSpan: Math.max(MIN_ROW_SPAN, Math.min(MAX_ROW_SPAN, Math.round(w.rowSpan)))
+      };
+    }
+    return {
+      ...w,
+      colSpan: Math.max(MIN_COL_SPAN, Math.min(MAX_COL_SPAN, Math.round((w.colSpan || 6) * 2))),
+      rowSpan: Math.max(MIN_ROW_SPAN, Math.min(MAX_ROW_SPAN, Math.round((w.rowSpan || 2) * 3)))
+    };
+  });
+
+  const seen = new Set(migrated.map((w) => w.id));
+  const missing = DEFAULT_WIDGETS.filter((d) => !seen.has(d.id));
+  return [...migrated, ...missing];
+}
 
 const WIDGET_LABELS: Record<WidgetId, string> = {
   music: 'שלט מוזיקה',
@@ -94,15 +132,22 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
   const [editMode, setEditMode] = useState(false);
   const [draggedId, setDraggedId] = useState<WidgetId | null>(null);
   const [dragOverId, setDragOverId] = useState<WidgetId | null>(null);
+  const [resizingPreview, setResizingPreview] = useState<{
+    id: WidgetId;
+    colSpan: number;
+    rowSpan: number;
+  } | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
 
-  // Merge stored widgets with defaults in case new widgets were added
-  const widgets: WidgetLayoutItem[] = (() => {
-    const base = layoutWidgets && layoutWidgets.length > 0 ? layoutWidgets : DEFAULT_WIDGETS;
-    const seen = new Set(base.map((w) => w.id));
-    const missing = DEFAULT_WIDGETS.filter((d) => !seen.has(d.id));
-    return [...base, ...missing];
-  })();
+  // Merge stored widgets with defaults & auto-migrate legacy 12-col layouts to 24-col fine grid
+  const baseWidgets: WidgetLayoutItem[] = normalizeToFineGrid(layoutWidgets);
+  const widgets: WidgetLayoutItem[] = resizingPreview
+    ? baseWidgets.map((w) =>
+        w.id === resizingPreview.id
+          ? { ...w, colSpan: resizingPreview.colSpan, rowSpan: resizingPreview.rowSpan }
+          : w
+      )
+    : baseWidgets;
 
   const entityById = new Map(haEntities.map((e) => [e.entity_id, e]));
   const hasCustomSelection = selectedEntities.length > 0;
@@ -159,13 +204,13 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
 
   // --- Dynamic Layout Mutators ---
   const updateWidget = (id: WidgetId, patch: Partial<WidgetLayoutItem>) => {
-    const next = widgets.map((w) => (w.id === id ? { ...w, ...patch } : w));
+    const next = baseWidgets.map((w) => (w.id === id ? { ...w, ...patch } : w));
     onSaveLayout(next);
   };
 
   const reorderWidgets = (fromId: WidgetId, toId: WidgetId) => {
     if (fromId === toId) return;
-    const next = [...widgets];
+    const next = [...baseWidgets];
     const fromIdx = next.findIndex((w) => w.id === fromId);
     const toIdx = next.findIndex((w) => w.id === toId);
     if (fromIdx < 0 || toIdx < 0) return;
@@ -175,15 +220,19 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
   };
 
   const stepWidgetOrder = (id: WidgetId, delta: -1 | 1) => {
-    const visibleIds = widgets.filter((w) => w.visible).map((w) => w.id);
+    const visibleIds = baseWidgets.filter((w) => w.visible).map((w) => w.id);
     const pos = visibleIds.indexOf(id);
     const targetId = visibleIds[pos + delta];
     if (!targetId) return;
     reorderWidgets(id, targetId);
   };
 
-  // Pointer-based corner resize (works on touchscreens & mouse!)
-  const startCornerResize = (widget: WidgetLayoutItem, e: React.PointerEvent) => {
+  // Smooth 60fps pointer resize for corner, right-edge (width), or bottom-edge (height)
+  const startResize = (
+    widget: WidgetLayoutItem,
+    axis: 'both' | 'x' | 'y',
+    e: React.PointerEvent
+  ) => {
     e.preventDefault();
     e.stopPropagation();
     const startX = e.clientX;
@@ -191,27 +240,39 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
     const startCol = widget.colSpan;
     const startRow = widget.rowSpan;
     const gridWidth = gridRef.current?.clientWidth || 1200;
-    const colWidth = gridWidth / 12;
-    const rowHeight = 180;
+    const colWidth = gridWidth / GRID_COLS;
+    const rowStepPx = ROW_UNIT_PX + ROW_GAP_PX;
 
     let lastCol = startCol;
     let lastRow = startRow;
 
+    setResizingPreview({ id: widget.id, colSpan: startCol, rowSpan: startRow });
+
     const onMove = (ev: PointerEvent) => {
       const dx = ev.clientX - startX;
       const dy = ev.clientY - startY;
-      const nextCol = Math.max(3, Math.min(12, Math.round(startCol + dx / colWidth)));
-      const nextRow = Math.max(1, Math.min(4, Math.round(startRow + dy / rowHeight)));
+      const nextCol =
+        axis === 'y'
+          ? startCol
+          : Math.max(MIN_COL_SPAN, Math.min(MAX_COL_SPAN, Math.round(startCol + dx / colWidth)));
+      const nextRow =
+        axis === 'x'
+          ? startRow
+          : Math.max(MIN_ROW_SPAN, Math.min(MAX_ROW_SPAN, Math.round(startRow + dy / rowStepPx)));
       if (nextCol !== lastCol || nextRow !== lastRow) {
         lastCol = nextCol;
         lastRow = nextRow;
-        updateWidget(widget.id, { colSpan: nextCol, rowSpan: nextRow });
+        setResizingPreview({ id: widget.id, colSpan: nextCol, rowSpan: nextRow });
       }
     };
 
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      setResizingPreview(null);
+      if (lastCol !== startCol || lastRow !== startRow) {
+        updateWidget(widget.id, { colSpan: lastCol, rowSpan: lastRow });
+      }
     };
 
     window.addEventListener('pointermove', onMove);
@@ -586,18 +647,27 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
         )}
       </div>
 
-      {/* 12-Column Dynamic Draggable & Resizable Widget Grid */}
+      {/* Fine-Grained 24-Column x 48px-Row Dense Draggable & Resizable Widget Grid */}
       <div
         ref={gridRef}
-        className="grid grid-cols-12 gap-4 auto-rows-[175px]"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: `repeat(${GRID_COLS}, minmax(0, 1fr))`,
+          gridAutoRows: `${ROW_UNIT_PX}px`,
+          gridAutoFlow: 'dense',
+          gap: `${ROW_GAP_PX}px`
+        }}
       >
         {visibleWidgets.map((w) => {
           const isDragOver = dragOverId === w.id && draggedId && draggedId !== w.id;
+          const isResizing = resizingPreview?.id === w.id;
+          const cSpan = Math.max(MIN_COL_SPAN, Math.min(MAX_COL_SPAN, w.colSpan));
+          const rSpan = Math.max(MIN_ROW_SPAN, Math.min(MAX_ROW_SPAN, w.rowSpan));
           return (
             <div
               key={w.id}
-              draggable={editMode}
-              onDragStart={() => editMode && setDraggedId(w.id)}
+              draggable={editMode && !isResizing}
+              onDragStart={() => editMode && !isResizing && setDraggedId(w.id)}
               onDragOver={(e) => {
                 if (!editMode) return;
                 e.preventDefault();
@@ -617,16 +687,12 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                 setDragOverId(null);
               }}
               style={{
-                gridColumn: `span ${Math.max(3, Math.min(12, w.colSpan))} / span ${Math.max(
-                  3,
-                  Math.min(12, w.colSpan)
-                )}`,
-                gridRow: `span ${Math.max(1, Math.min(4, w.rowSpan))} / span ${Math.max(
-                  1,
-                  Math.min(4, w.rowSpan)
-                )}`
+                gridColumn: `span ${cSpan} / span ${cSpan}`,
+                gridRow: `span ${rSpan} / span ${rSpan}`
               }}
-              className={`relative bg-kiosk-surface rounded-2xl p-4 border flex flex-col overflow-hidden transition-all ${
+              className={`relative bg-kiosk-surface rounded-2xl p-4 border flex flex-col overflow-hidden ${
+                isResizing ? 'ring-2 ring-amber-400 border-amber-400 z-10' : 'transition-all'
+              } ${
                 editMode
                   ? isDragOver
                     ? 'border-amber-400 border-2 ring-2 ring-amber-400/30'
@@ -634,7 +700,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                   : 'border-kiosk-border'
               }`}
             >
-              {/* Edit Mode Floating Controls (Drag, Reorder Arrows, Width/Height Steppers) */}
+              {/* Edit Mode Floating Controls (Drag, Reorder Arrows, Fine Width/Height Steppers) */}
               {editMode && (
                 <div
                   dir="rtl"
@@ -644,7 +710,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                     <GripVertical className="w-4 h-4" />
                     <span>{WIDGET_LABELS[w.id]}</span>
                     <span className="font-mono text-[11px] bg-amber-500/20 px-1.5 py-0.5 rounded">
-                      {w.colSpan}×{w.rowSpan}
+                      {cSpan}/{GRID_COLS} × {rSpan}
                     </span>
                   </div>
 
@@ -669,14 +735,18 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                     <span className="text-[10px] text-slate-400 px-1">רוחב</span>
                     <button
                       type="button"
-                      onClick={() => updateWidget(w.id, { colSpan: Math.max(3, w.colSpan - 1) })}
+                      onClick={() =>
+                        updateWidget(w.id, { colSpan: Math.max(MIN_COL_SPAN, cSpan - 1) })
+                      }
                       className="w-7 h-7 rounded-lg bg-kiosk-card border border-kiosk-border text-xs font-bold"
                     >
                       -
                     </button>
                     <button
                       type="button"
-                      onClick={() => updateWidget(w.id, { colSpan: Math.min(12, w.colSpan + 1) })}
+                      onClick={() =>
+                        updateWidget(w.id, { colSpan: Math.min(MAX_COL_SPAN, cSpan + 1) })
+                      }
                       className="w-7 h-7 rounded-lg bg-kiosk-card border border-kiosk-border text-xs font-bold"
                     >
                       +
@@ -685,14 +755,18 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                     <span className="text-[10px] text-slate-400 px-1">גובה</span>
                     <button
                       type="button"
-                      onClick={() => updateWidget(w.id, { rowSpan: Math.max(1, w.rowSpan - 1) })}
+                      onClick={() =>
+                        updateWidget(w.id, { rowSpan: Math.max(MIN_ROW_SPAN, rSpan - 1) })
+                      }
                       className="w-7 h-7 rounded-lg bg-kiosk-card border border-kiosk-border text-xs font-bold"
                     >
                       -
                     </button>
                     <button
                       type="button"
-                      onClick={() => updateWidget(w.id, { rowSpan: Math.min(4, w.rowSpan + 1) })}
+                      onClick={() =>
+                        updateWidget(w.id, { rowSpan: Math.min(MAX_ROW_SPAN, rSpan + 1) })
+                      }
                       className="w-7 h-7 rounded-lg bg-kiosk-card border border-kiosk-border text-xs font-bold"
                     >
                       +
@@ -706,15 +780,30 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                 {renderWidgetBody(w.id)}
               </div>
 
-              {/* Touch-Friendly Corner Resize Handle */}
+              {/* Touch-Friendly Edge & Corner Resize Handles */}
               {editMode && (
-                <div
-                  onPointerDown={(e) => startCornerResize(w, e)}
-                  title="גרור לשינוי גודל"
-                  className="absolute bottom-1 right-1 w-8 h-8 rounded-tl-xl bg-amber-500/30 hover:bg-amber-500/60 border border-amber-400 cursor-nwse-resize flex items-center justify-center touch-none"
-                >
-                  <div className="w-2.5 h-2.5 border-r-2 border-b-2 border-amber-200" />
-                </div>
+                <>
+                  {/* Right-edge width handle */}
+                  <div
+                    onPointerDown={(e) => startResize(w, 'x', e)}
+                    title="גרור לשינוי רוחב"
+                    className="absolute top-12 bottom-10 right-0 w-3 cursor-ew-resize hover:bg-amber-400/30 touch-none"
+                  />
+                  {/* Bottom-edge height handle */}
+                  <div
+                    onPointerDown={(e) => startResize(w, 'y', e)}
+                    title="גרור לשינוי גובה"
+                    className="absolute left-10 right-10 bottom-0 h-3 cursor-ns-resize hover:bg-amber-400/30 touch-none"
+                  />
+                  {/* Bottom-right corner handle (width + height) */}
+                  <div
+                    onPointerDown={(e) => startResize(w, 'both', e)}
+                    title="גרור לשינוי רוחב וגובה"
+                    className="absolute bottom-1 right-1 w-8 h-8 rounded-tl-xl bg-amber-500/30 hover:bg-amber-500/60 border border-amber-400 cursor-nwse-resize flex items-center justify-center touch-none"
+                  >
+                    <div className="w-2.5 h-2.5 border-r-2 border-b-2 border-amber-200" />
+                  </div>
+                </>
               )}
             </div>
           );
