@@ -30,6 +30,12 @@ import {
 } from './googleAuth.js';
 import { getWeather, searchCity } from './weather.js';
 import { renderQuickAddPage } from './quickAddHtml.js';
+import {
+  deleteRecipeFromFirestore,
+  getRecipeSyncStatus,
+  pushRecipeToFirestore,
+  syncRecipesWithFirestore
+} from './recipeSync.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -142,6 +148,7 @@ app.get('/api/settings', (_req, res) => {
 app.put('/api/settings', (req, res) => {
   const store = loadStore();
   const patch = req.body || {};
+  const prevFb = JSON.stringify(store.settings.firebase || {});
   store.settings = {
     ...store.settings,
     ...patch,
@@ -157,6 +164,11 @@ app.put('/api/settings', (req, res) => {
   };
   saveStore(store);
   broadcast('settings_updated', store.settings);
+  if (JSON.stringify(store.settings.firebase || {}) !== prevFb) {
+    syncRecipesWithFirestore(store, saveStore)
+      .then(() => broadcast('recipes_updated', { action: 'synced' }))
+      .catch(() => {});
+  }
   res.json(store.settings);
 });
 
@@ -522,10 +534,17 @@ app.get('/api/weather/search', async (req, res) => {
   }
 });
 
-// --- Recipes ---
+// --- Recipes (local /data/store.json + isolated Firestore groups/{groupCode}/recipes sync) ---
 app.get('/api/recipes', (_req, res) => {
   const store = loadStore();
-  res.json({ recipes: store.recipes });
+  res.json({ recipes: store.recipes, syncStatus: getRecipeSyncStatus() });
+});
+
+app.post('/api/recipes/sync', async (_req, res) => {
+  const store = loadStore();
+  const result = await syncRecipesWithFirestore(store, saveStore);
+  broadcast('recipes_updated', { action: 'synced' });
+  res.json(result);
 });
 
 app.post('/api/recipes/extract', async (req, res) => {
@@ -616,8 +635,9 @@ app.post('/api/recipes/quick-add', async (req, res) => {
     const store = loadStore();
     store.recipes.unshift(recipe);
     saveStore(store);
+    pushRecipeToFirestore(store.settings.firebase, recipe).catch(() => {});
     broadcast('recipes_updated', { action: 'added', recipe });
-    res.status(201).json({ recipe });
+    res.status(201).json({ recipe, syncStatus: getRecipeSyncStatus() });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
@@ -651,8 +671,9 @@ app.post('/api/recipes', (req, res) => {
   const store = loadStore();
   store.recipes.unshift(recipe);
   saveStore(store);
+  pushRecipeToFirestore(store.settings.firebase, recipe).catch(() => {});
   broadcast('recipes_updated', { action: 'added', recipe });
-  res.status(201).json({ recipe });
+  res.status(201).json({ recipe, syncStatus: getRecipeSyncStatus() });
 });
 
 app.put('/api/recipes/:id', (req, res) => {
@@ -672,8 +693,9 @@ app.put('/api/recipes/:id', (req, res) => {
     updatedAt: Date.now()
   };
   saveStore(store);
+  pushRecipeToFirestore(store.settings.firebase, store.recipes[idx]).catch(() => {});
   broadcast('recipes_updated', { action: 'updated', recipe: store.recipes[idx] });
-  res.json({ recipe: store.recipes[idx] });
+  res.json({ recipe: store.recipes[idx], syncStatus: getRecipeSyncStatus() });
 });
 
 app.delete('/api/recipes/:id', (req, res) => {
@@ -684,8 +706,9 @@ app.delete('/api/recipes/:id', (req, res) => {
     return res.status(404).json({ error: 'Recipe not found' });
   }
   saveStore(store);
+  deleteRecipeFromFirestore(store.settings.firebase, req.params.id).catch(() => {});
   broadcast('recipes_updated', { action: 'deleted', id: req.params.id });
-  res.json({ ok: true });
+  res.json({ ok: true, syncStatus: getRecipeSyncStatus() });
 });
 
 // --- Family Notes & Local Calendar Events ---
@@ -772,4 +795,13 @@ app.listen(PORT, '0.0.0.0', () => {
   console.log(`[kitchen-kiosk] Server listening on http://0.0.0.0:${PORT}`);
   console.log(`[kitchen-kiosk] LAN URL:       http://${getLocalLanIp()}:${PORT}`);
   console.log(`[kitchen-kiosk] Quick-Add URL: http://${getLocalLanIp()}:${PORT}/quick-add`);
+  // One-time startup sync for recipes with Firestore (zero polling!)
+  const store = loadStore();
+  syncRecipesWithFirestore(store, saveStore)
+    .then(({ syncStatus }) => {
+      if (syncStatus.mode === 'synced') {
+        console.log(`[kitchen-kiosk] Recipes synced with Firebase (${store.recipes.length} recipes)`);
+      }
+    })
+    .catch(() => {});
 });

@@ -1,15 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   Check,
   ChefHat,
   Clock,
+  Cloud,
+  CloudOff,
   Edit3,
   ExternalLink,
   Instagram,
   Link2,
   Plus,
   QrCode,
+  RefreshCw,
   Search,
   ShoppingCart,
   Sparkles,
@@ -30,9 +34,11 @@ import {
 
 interface RecipesViewProps {
   recipes: Recipe[];
+  recipeSyncStatus: { mode: string; lastSyncAt: number; error: string };
   selectedRecipe: Recipe | null;
   onSelectRecipe: (recipe: Recipe | null) => void;
   onRecipesChanged: () => void;
+  onSyncRecipesNow: () => Promise<void>;
   onAddIngredientsToShopping: (ingredients: string[], recipeTitle: string) => number;
   onStartTimer: (label: string, seconds: number) => void;
 }
@@ -50,13 +56,16 @@ const RECIPE_TAGS = [
 
 export const RecipesView: React.FC<RecipesViewProps> = ({
   recipes,
+  recipeSyncStatus,
   selectedRecipe,
   onSelectRecipe,
   onRecipesChanged,
+  onSyncRecipesNow,
   onAddIngredientsToShopping,
   onStartTimer
 }) => {
   const [search, setSearch] = useState('');
+  const [syncingCloud, setSyncingCloud] = useState(false);
   const [activeTag, setActiveTag] = useState('הכל');
   const [showEditor, setShowEditor] = useState(false);
   const [editingRecipe, setEditingRecipe] = useState<Recipe | null>(null);
@@ -684,7 +693,44 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
           </h1>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <button
+            type="button"
+            disabled={syncingCloud}
+            onClick={async () => {
+              setSyncingCloud(true);
+              try {
+                await onSyncRecipesNow();
+              } finally {
+                setSyncingCloud(false);
+              }
+            }}
+            className={`px-3.5 py-3 rounded-xl border text-xs font-semibold flex items-center gap-1.5 ${
+              recipeSyncStatus.mode === 'synced'
+                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                : recipeSyncStatus.mode === 'permission_denied' || recipeSyncStatus.mode === 'error'
+                  ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+                  : 'bg-kiosk-surface border-kiosk-border text-slate-400'
+            }`}
+            title={recipeSyncStatus.error || 'סנכרן מתכונים מול Firebase'}
+          >
+            {syncingCloud ? (
+              <RefreshCw className="w-4 h-4 animate-spin" />
+            ) : recipeSyncStatus.mode === 'synced' ? (
+              <Cloud className="w-4 h-4" />
+            ) : recipeSyncStatus.mode === 'permission_denied' || recipeSyncStatus.mode === 'error' ? (
+              <AlertTriangle className="w-4 h-4" />
+            ) : (
+              <CloudOff className="w-4 h-4" />
+            )}
+            <span>
+              {recipeSyncStatus.mode === 'synced'
+                ? 'Firebase ✓'
+                : recipeSyncStatus.mode === 'permission_denied'
+                  ? 'חסרה הרשאת Rules'
+                  : 'סנכרן ענן'}
+            </span>
+          </button>
           <button
             onClick={openQr}
             className="px-4 py-3 rounded-xl bg-kiosk-surface hover:bg-kiosk-card border border-kiosk-border text-slate-200 font-semibold text-sm flex items-center gap-2"
@@ -701,6 +747,12 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
           </button>
         </div>
       </div>
+
+      {recipeSyncStatus.error && (
+        <div className="bg-amber-500/15 border border-amber-500/40 text-amber-200 px-4 py-2.5 rounded-xl text-xs shrink-0">
+          {recipeSyncStatus.error}
+        </div>
+      )}
 
       {/* Search & Category Chips */}
       <div className="flex flex-wrap items-center gap-3 shrink-0">

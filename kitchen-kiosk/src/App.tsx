@@ -65,6 +65,11 @@ export default function App() {
   // Weather, Recipes, Family
   const [weather, setWeather] = useState<WeatherData | null>(null);
   const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [recipeSyncStatus, setRecipeSyncStatus] = useState<{
+    mode: string;
+    lastSyncAt: number;
+    error: string;
+  }>({ mode: 'local', lastSyncAt: 0, error: '' });
   const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
   const [notes, setNotes] = useState<FamilyNote[]>([]);
   const [localEvents, setLocalEvents] = useState<LocalCalendarEvent[]>([]);
@@ -117,6 +122,17 @@ export default function App() {
     try {
       const res = await api.getRecipes();
       setRecipes(res.recipes || []);
+      if (res.syncStatus) setRecipeSyncStatus(res.syncStatus);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const syncRecipesNow = useCallback(async () => {
+    try {
+      const res = await api.syncRecipes();
+      setRecipes(res.recipes || []);
+      if (res.syncStatus) setRecipeSyncStatus(res.syncStatus);
     } catch {
       // ignore
     }
@@ -708,9 +724,11 @@ export default function App() {
           {activeTab === 'recipes' && (
             <RecipesView
               recipes={recipes}
+              recipeSyncStatus={recipeSyncStatus}
               selectedRecipe={selectedRecipe}
               onSelectRecipe={setSelectedRecipe}
               onRecipesChanged={loadRecipes}
+              onSyncRecipesNow={syncRecipesNow}
               onAddIngredientsToShopping={shopping.addRecipeIngredients}
               onStartTimer={addTimer}
             />

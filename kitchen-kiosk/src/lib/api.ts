@@ -127,7 +127,16 @@ export const api = {
       results: Array<{ name: string; country: string; admin1: string; lat: number; lon: number }>;
     }>(`./api/weather/search?q=${encodeURIComponent(q)}`),
 
-  getRecipes: () => jsonFetch<{ recipes: Recipe[] }>('./api/recipes'),
+  getRecipes: () =>
+    jsonFetch<{
+      recipes: Recipe[];
+      syncStatus?: { mode: string; lastSyncAt: number; error: string };
+    }>('./api/recipes'),
+  syncRecipes: () =>
+    jsonFetch<{
+      recipes: Recipe[];
+      syncStatus: { mode: string; lastSyncAt: number; error: string };
+    }>('./api/recipes/sync', { method: 'POST' }),
   extractRecipe: (url: string, captionText?: string) =>
     jsonFetch<{ extracted: Partial<Recipe> & { needsCaptionPaste?: boolean } }>(
       './api/recipes/extract',

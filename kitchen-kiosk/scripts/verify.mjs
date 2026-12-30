@@ -5,6 +5,32 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { parseInstagramUrl, parseRecipeText } from '../server/recipeParser.js';
 import { isSensitiveFinancialEntity } from '../server/haClient.js';
+import { decodeRecipeFromFirestore, encodeRecipeToFirestore } from '../server/recipeSync.js';
+
+// Test Firestore recipe encoder/decoder round-trip (isolated groups/{groupCode}/recipes)
+const sampleRecipe = {
+  id: 'rec-test-1',
+  title: 'מרק עדשים ירוקות ובורגול',
+  sourceType: 'instagram',
+  sourceUrl: 'https://www.instagram.com/reel/DhSyjWFo3aS/',
+  embedUrl: 'https://www.instagram.com/reel/DhSyjWFo3aS/embed/captioned/',
+  instagramShortcode: 'DhSyjWFo3aS',
+  author: '@elitaofek11',
+  imageUrl: '',
+  tags: ['אינסטגרם', 'ארוחת ערב'],
+  favorite: true,
+  servings: 6,
+  prepMinutes: 10,
+  cookMinutes: 50,
+  ingredients: ['כוס וחצי עדשים ירוקות', '70 גרם רסק עגבניות'],
+  steps: ['משרים שעה', 'מבשלים 30 דקות'],
+  notes: 'טעים מאוד',
+  createdAt: 1700000000000,
+  updatedAt: 1700000005000
+};
+const encodedRec = encodeRecipeToFirestore(sampleRecipe);
+const decodedRec = decodeRecipeFromFirestore({ name: 'projects/p/databases/(default)/documents/groups/SHOP-1/recipes/rec-test-1', fields: encodedRec.fields });
+assert.deepEqual(decodedRec, sampleRecipe, 'Firestore recipe encode/decode must round-trip cleanly');
 
 // 0. Verify wallet / bank / monetary balance sensors are strictly blocked from kiosk
 assert.equal(
