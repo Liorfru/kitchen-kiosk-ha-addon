@@ -359,10 +359,16 @@ export async function callHaService(haConfig, domain, service, payload = {}) {
   return { mode: conn.mode, states: sanitizeHaStates(states) };
 }
 
-let cachedMaInfo = { checkedAt: 0, domain: null };
+let cachedMaInfo = {
+  checkedAt: 0,
+  domain: null,
+  configEntryId: null,
+  maEntityIds: []
+};
 
-export async function detectMusicAssistant(conn) {
-  if (Date.now() - cachedMaInfo.checkedAt < 5 * 60_000 && cachedMaInfo.checkedAt > 0) {
+export async function detectMusicAssistant(conn, forceRefresh = false) {
+  const ttl = cachedMaInfo.domain && cachedMaInfo.configEntryId ? 5 * 60_000 : 10_000;
+  if (!forceRefresh && cachedMaInfo.checkedAt > 0 && Date.now() - cachedMaInfo.checkedAt < ttl) {
     return cachedMaInfo;
   }
   try {
@@ -372,9 +378,35 @@ export async function detectMusicAssistant(conn) {
       if (services.some((s) => s.domain === 'music_assistant')) domain = 'music_assistant';
       else if (services.some((s) => s.domain === 'mass')) domain = 'mass';
     }
-    cachedMaInfo = { checkedAt: Date.now(), domain };
+
+    let configEntryId = null;
+    let maEntityIds = [];
+
+    if (domain) {
+      const tpl =
+        "{% set ents = integration_entities('music_assistant') %}" +
+        "{% if ents | length == 0 %}{% set ents = integration_entities('mass') %}{% endif %}" +
+        "{{ {'entities': ents, 'config_entry_id': (config_entry_id(ents[0]) if ents | length > 0 else '')} | to_json }}";
+      try {
+        const rendered = await haFetch(conn, '/api/template', {
+          method: 'POST',
+          body: JSON.stringify({ template: tpl })
+        });
+        const parsed = typeof rendered === 'string' ? JSON.parse(rendered) : rendered;
+        if (Array.isArray(parsed?.entities)) {
+          maEntityIds = parsed.entities.filter((id) => String(id).startsWith('media_player.'));
+        }
+        if (parsed?.config_entry_id) {
+          configEntryId = String(parsed.config_entry_id);
+        }
+      } catch {
+        // Fallback: identify MA players by mass_player_type / active_queue attributes
+      }
+    }
+
+    cachedMaInfo = { checkedAt: Date.now(), domain, configEntryId, maEntityIds };
   } catch {
-    cachedMaInfo = { checkedAt: Date.now(), domain: null };
+    cachedMaInfo = { checkedAt: Date.now(), domain: null, configEntryId: null, maEntityIds: [] };
   }
   return cachedMaInfo;
 }
@@ -385,6 +417,8 @@ export async function getMusicStatus(haConfig) {
     return {
       mode: 'demo',
       musicAssistantDomain: 'demo',
+      configEntryId: 'demo',
+      maEntityIds: ['media_player.kitchen_speaker', 'media_player.living_room_speaker'],
       speakers: sanitizeHaStates(demoStates)
         .filter((e) => e.entity_id.startsWith('media_player.'))
         .map((e) => ({
@@ -396,20 +430,62 @@ export async function getMusicStatus(haConfig) {
     };
   }
   const [ma, states] = await Promise.all([
-    detectMusicAssistant(conn),
+    detectMusicAssistant(conn, true),
     haFetch(conn, '/api/states').catch(() => [])
   ]);
+  const maSet = new Set(ma.maEntityIds || []);
   const speakers = sanitizeHaStates(states)
     .filter((e) => e.entity_id.startsWith('media_player.'))
     .map((e) => ({
       entity_id: e.entity_id,
       name: e.attributes?.friendly_name || e.entity_id,
       isMusicAssistant: Boolean(
-        e.attributes?.mass_player_type || e.attributes?.active_queue !== undefined
+        maSet.has(e.entity_id) ||
+          e.attributes?.mass_player_type ||
+          e.attributes?.active_queue !== undefined
       ),
       state: e.state
     }));
-  return { mode: conn.mode, musicAssistantDomain: ma.domain, speakers };
+  return {
+    mode: conn.mode,
+    musicAssistantDomain: ma.domain,
+    configEntryId: ma.configEntryId,
+    maEntityIds: ma.maEntityIds || [],
+    speakers
+  };
+}
+
+export async function getMusicAssistantPlaylists(haConfig) {
+  const conn = resolveHaConnection(haConfig);
+  if (conn.mode === 'demo') return [];
+  const ma = await detectMusicAssistant(conn);
+  if (!ma.domain) return [];
+  const payload = {
+    media_type: 'playlist',
+    limit: 15
+  };
+  if (ma.configEntryId) {
+    payload.config_entry_id = ma.configEntryId;
+  }
+  try {
+    const resp = await haFetch(conn, `/api/services/${ma.domain}/get_library?return_response=true`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    const sr = resp?.service_response || resp || {};
+    const list = Array.isArray(sr.items) ? sr.items : Array.isArray(sr) ? sr : [];
+    return list
+      .filter((item) => item && (item.uri || item.name))
+      .map((item) => ({
+        id: `ma-${String(item.item_id || item.uri || item.name)}`,
+        label: String(item.name || 'Playlist'),
+        query: String(item.uri || item.name),
+        mediaType: 'playlist',
+        radio: false
+      }));
+  } catch {
+    return [];
+  }
 }
 
 function extractYouTubeVideoId(input = '') {
@@ -475,13 +551,23 @@ export async function searchYouTubeMusic(haConfig, query) {
 
   const ma = await detectMusicAssistant(conn);
   if (!ma.domain) {
-    return { engine: 'direct', results: [] };
+    return {
+      engine: 'direct',
+      error:
+        'אינטגרציית Music Assistant לא נמצאה ב-Home Assistant. הוסף ב-HA: Settings → Devices & Services → Add Integration → Music Assistant.',
+      results: []
+    };
+  }
+
+  const searchPayload = { name: q, limit: 8 };
+  if (ma.configEntryId) {
+    searchPayload.config_entry_id = ma.configEntryId;
   }
 
   try {
     const resp = await haFetch(conn, `/api/services/${ma.domain}/search?return_response=true`, {
       method: 'POST',
-      body: JSON.stringify({ name: q, limit: 8 })
+      body: JSON.stringify(searchPayload)
     });
     const sr = resp?.service_response || resp || {};
     const out = [];

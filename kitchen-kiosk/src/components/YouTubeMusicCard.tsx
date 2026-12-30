@@ -50,7 +50,12 @@ export const YouTubeMusicCard: React.FC<YouTubeMusicCardProps> = ({
   const [statusMsg, setStatusMsg] = useState('');
   const [errMsg, setErrMsg] = useState('');
 
-  // Editable 1-tap kitchen mixes + personal Google YouTube Music playlists
+  // Music Assistant integration live status
+  const [maDomain, setMaDomain] = useState<string | null>(null);
+  const [maEntityIds, setMaEntityIds] = useState<string[]>([]);
+  const [maChecked, setMaChecked] = useState(false);
+
+  // Editable 1-tap kitchen mixes + personal YouTube Music playlists (Music Assistant or Google OAuth)
   const [presets, setPresets] = useState<MusicPreset[]>([]);
   const [ytPlaylists, setYtPlaylists] = useState<MusicPreset[]>([]);
   const [showAddPreset, setShowAddPreset] = useState(false);
@@ -62,34 +67,45 @@ export const YouTubeMusicCard: React.FC<YouTubeMusicCardProps> = ({
       .getMusicPresets()
       .then((res) => setPresets(res.presets || []))
       .catch(() => {});
-  }, []);
 
-  useEffect(() => {
-    if (!googleAccount?.connected) {
-      setYtPlaylists([]);
-      return;
-    }
+    api
+      .getMusicStatus()
+      .then((st: any) => {
+        setMaDomain(st.musicAssistantDomain || null);
+        setMaEntityIds(Array.isArray(st.maEntityIds) ? st.maEntityIds : []);
+        setMaChecked(true);
+      })
+      .catch(() => setMaChecked(true));
+
     api
       .getMusicPlaylists()
       .then((res) => setYtPlaylists(res.playlists || []))
       .catch(() => {});
   }, [googleAccount?.connected]);
 
+  // Prefer Music Assistant speakers when available so YouTube Music plays directly on Google Speakers
+  const orderedSpeakers = useMemo(() => {
+    const maSet = new Set(maEntityIds);
+    const maOnly = speakers.filter(
+      (s) =>
+        maSet.has(s.entity_id) ||
+        Boolean(s.attributes?.mass_player_type || s.attributes?.active_queue !== undefined)
+    );
+    return maOnly.length > 0 ? maOnly : speakers;
+  }, [speakers, maEntityIds]);
+
   useEffect(() => {
-    if (defaultSpeakerId && speakers.some((s) => s.entity_id === defaultSpeakerId)) {
+    if (defaultSpeakerId && orderedSpeakers.some((s) => s.entity_id === defaultSpeakerId)) {
       setSelectedSpeakerId(defaultSpeakerId);
       return;
     }
-    if (selectedSpeakerId && speakers.some((s) => s.entity_id === selectedSpeakerId)) {
+    if (selectedSpeakerId && orderedSpeakers.some((s) => s.entity_id === selectedSpeakerId)) {
       return;
     }
-    const playing = speakers.find((s) => s.state === 'playing');
-    const maPlayer = speakers.find(
-      (s) => s.attributes?.mass_player_type || s.attributes?.active_queue !== undefined
-    );
-    const first = playing || maPlayer || speakers[0];
+    const playing = orderedSpeakers.find((s) => s.state === 'playing');
+    const first = playing || orderedSpeakers[0];
     if (first) setSelectedSpeakerId(first.entity_id);
-  }, [speakers, defaultSpeakerId, selectedSpeakerId]);
+  }, [orderedSpeakers, defaultSpeakerId, selectedSpeakerId]);
 
   useEffect(() => {
     if (!statusMsg) return;
@@ -98,8 +114,8 @@ export const YouTubeMusicCard: React.FC<YouTubeMusicCardProps> = ({
   }, [statusMsg]);
 
   const activeSpeaker = useMemo(
-    () => speakers.find((s) => s.entity_id === selectedSpeakerId) || speakers[0] || null,
-    [speakers, selectedSpeakerId]
+    () => orderedSpeakers.find((s) => s.entity_id === selectedSpeakerId) || orderedSpeakers[0] || null,
+    [orderedSpeakers, selectedSpeakerId]
   );
 
   const isPlaying = activeSpeaker?.state === 'playing';
@@ -173,7 +189,9 @@ export const YouTubeMusicCard: React.FC<YouTubeMusicCardProps> = ({
     setErrMsg('');
     try {
       const res = await api.searchMusic(q);
-      if (res.results && res.results.length > 0) {
+      if (res.error && (!res.results || res.results.length === 0)) {
+        setErrMsg(res.error);
+      } else if (res.results && res.results.length > 0) {
         setResults(res.results);
       } else {
         await handlePlayQuery(q, 'track', true);
@@ -220,13 +238,17 @@ export const YouTubeMusicCard: React.FC<YouTubeMusicCardProps> = ({
           </div>
           <h2 className="text-base font-bold leading-tight flex items-center gap-2">
             <span>YouTube Music</span>
-            {haMode === 'demo' && (
+            {haMode === 'demo' ? (
               <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 font-normal">
                 Demo
               </span>
-            )}
+            ) : maDomain ? (
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-normal">
+                Music Assistant ✓
+              </span>
+            ) : null}
           </h2>
-          {!googleAccount?.connected && (
+          {!googleAccount?.connected && !maDomain && maChecked && (
             <button
               onClick={onOpenSettings}
               className="text-[11px] px-2.5 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-200 font-semibold flex items-center gap-1"
@@ -239,16 +261,18 @@ export const YouTubeMusicCard: React.FC<YouTubeMusicCardProps> = ({
 
         {/* Google Speaker Selector Chips */}
         <div className="flex items-center gap-1.5 overflow-x-auto max-w-full">
-          {speakers.length === 0 ? (
+          {orderedSpeakers.length === 0 ? (
             <span className="text-xs text-slate-400 px-2.5 py-1 rounded-lg bg-kiosk-card border border-kiosk-border">
               לא נמצאו רמקולים
             </span>
           ) : (
-            speakers.map((sp) => {
+            orderedSpeakers.map((sp) => {
               const selected = activeSpeaker?.entity_id === sp.entity_id;
               const spPlaying = sp.state === 'playing';
               const isMa = Boolean(
-                sp.attributes?.mass_player_type || sp.attributes?.active_queue !== undefined
+                maEntityIds.includes(sp.entity_id) ||
+                  sp.attributes?.mass_player_type ||
+                  sp.attributes?.active_queue !== undefined
               );
               const label =
                 sp.attributes?.friendly_name?.split('·')[0]?.trim() || sp.entity_id;
@@ -273,6 +297,13 @@ export const YouTubeMusicCard: React.FC<YouTubeMusicCardProps> = ({
           )}
         </div>
       </div>
+
+      {maChecked && !maDomain && !googleAccount?.connected && haMode !== 'demo' && (
+        <div className="text-xs text-amber-200 bg-amber-500/15 border border-amber-500/40 rounded-xl px-3.5 py-2 leading-relaxed">
+          ⚠ הקיוסק לא מזהה את אינטגרציית <strong>Music Assistant</strong> ב-Home Assistant.
+          ודא שהוספת אותה ב-HA: <strong>Settings → Devices &amp; Services → Add Integration → Music Assistant</strong>.
+        </div>
+      )}
 
       {/* Now Playing + Touch Transport + Volume */}
       <div className="bg-kiosk-card border border-kiosk-border rounded-2xl p-3.5 flex flex-col gap-3">

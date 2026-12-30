@@ -12,6 +12,7 @@ import {
   callHaService,
   getHaCalendarEvents,
   getHaStates,
+  getMusicAssistantPlaylists,
   getMusicStatus,
   playYouTubeMusic,
   proxyHaMediaImage,
@@ -373,11 +374,31 @@ app.get('/api/music/status', async (_req, res) => {
 app.get('/api/music/playlists', async (_req, res) => {
   try {
     const store = loadStore();
-    const playlists = await fetchUserYouTubePlaylists(store.googleAuth, (updated) => {
-      store.googleAuth = updated;
-      saveStore(store);
+    // 1. Pull real YouTube Music playlists from Music Assistant if available
+    const maPlaylists = await getMusicAssistantPlaylists(store.settings.ha).catch(() => []);
+
+    // 2. Also pull from Google OAuth YouTube API if signed in
+    let googlePlaylists = [];
+    if (store.googleAuth?.refreshToken || store.googleAuth?.accessToken) {
+      googlePlaylists = await fetchUserYouTubePlaylists(store.googleAuth, (updated) => {
+        store.googleAuth = updated;
+        saveStore(store);
+      }).catch(() => []);
+    }
+
+    const seen = new Set();
+    const combined = [];
+    for (const p of [...maPlaylists, ...googlePlaylists]) {
+      const key = String(p.label || '').toLowerCase();
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        combined.push(p);
+      }
+    }
+    res.json({
+      playlists: combined,
+      source: maPlaylists.length > 0 ? 'music_assistant' : googlePlaylists.length > 0 ? 'google' : 'none'
     });
-    res.json({ playlists });
   } catch (err) {
     res.json({ playlists: [], error: err.message });
   }
