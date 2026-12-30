@@ -5,6 +5,7 @@ import {
   ChefHat,
   Home,
   LayoutDashboard,
+  LayoutGrid,
   Maximize2,
   Minimize2,
   Moon,
@@ -65,9 +66,10 @@ export default function App() {
   // Kitchen Multi-Timers
   const [timers, setTimers] = useState<KitchenTimer[]>([]);
 
-  // Screensaver / Dim Mode & Fullscreen
+  // Screensaver / Dim Mode, Fullscreen & Home Layout Edit Mode
   const [screensaverActive, setScreensaverActive] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [layoutEditMode, setLayoutEditMode] = useState(false);
   const lastInteractionRef = useRef<number>(Date.now());
 
   useEffect(() => {
@@ -347,6 +349,7 @@ export default function App() {
               onClick={() => {
                 setActiveTab(item.id);
                 if (item.id !== 'recipes') setSelectedRecipe(null);
+                if (item.id !== 'home') setLayoutEditMode(false);
               }}
               className={`relative w-[70px] py-2.5 rounded-2xl flex flex-col items-center justify-center gap-1 transition-colors ${
                 active
@@ -366,6 +369,30 @@ export default function App() {
         })}
 
         <div className="flex-1" />
+
+        {/* Edit Home Layout Button (above Moon button) */}
+        <button
+          onClick={() => {
+            if (activeTab !== 'home') {
+              setActiveTab('home');
+              setSelectedRecipe(null);
+              setLayoutEditMode(true);
+            } else {
+              setLayoutEditMode((v) => !v);
+            }
+          }}
+          className={`w-[70px] py-2.5 rounded-2xl flex flex-col items-center gap-1 transition-colors border ${
+            layoutEditMode && activeTab === 'home'
+              ? 'bg-amber-500 text-slate-950 border-amber-400 font-bold'
+              : 'text-slate-400 hover:text-amber-300 hover:bg-kiosk-card border-transparent'
+          }`}
+          title="עריכת פריסת דף ראשי"
+        >
+          <LayoutGrid className="w-5 h-5" />
+          <span className="text-[10px] font-medium">
+            {layoutEditMode && activeTab === 'home' ? 'סיום ✓' : 'פריסה'}
+          </span>
+        </button>
 
         {/* Manual Screensaver Sleep Button */}
         <button
@@ -507,6 +534,8 @@ export default function App() {
               defaultSpeakerId={settings?.music?.defaultSpeaker || ''}
               googleAccount={googleAccount}
               layoutWidgets={settings?.layout?.widgets || DEFAULT_WIDGETS}
+              editMode={layoutEditMode}
+              onExitEditMode={() => setLayoutEditMode(false)}
               onSaveLayout={async (widgets: WidgetLayoutItem[]) => {
                 if (!settings) return;
                 const next = { ...settings, layout: { widgets } };

@@ -93,6 +93,8 @@ interface HomeOverviewProps {
   defaultSpeakerId: string;
   googleAccount: GoogleAccountState | null;
   layoutWidgets: WidgetLayoutItem[];
+  editMode: boolean;
+  onExitEditMode: () => void;
   onSaveLayout: (widgets: WidgetLayoutItem[]) => void;
   onSelectDefaultSpeaker: (entityId: string) => void;
   onStatesUpdated: (states: HaEntity[]) => void;
@@ -115,6 +117,8 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
   defaultSpeakerId,
   googleAccount,
   layoutWidgets,
+  editMode,
+  onExitEditMode,
   onSaveLayout,
   onSelectDefaultSpeaker,
   onStatesUpdated,
@@ -129,7 +133,6 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
   onNavigate,
   onStartQuickTimer
 }) => {
-  const [editMode, setEditMode] = useState(false);
   const [draggedId, setDraggedId] = useState<WidgetId | null>(null);
   const [dragOverId, setDragOverId] = useState<WidgetId | null>(null);
   const [resizingPreview, setResizingPreview] = useState<{
@@ -595,57 +598,50 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
   const visibleWidgets = widgets.filter((w) => w.visible);
 
   return (
-    <div className="h-full overflow-y-auto p-4 space-y-3">
-      {/* Compact Dynamic Layout Toolbar */}
-      <div dir="rtl" className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 flex-wrap">
-          <button
-            onClick={() => setEditMode((v) => !v)}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-colors ${
-              editMode
-                ? 'bg-amber-500 text-slate-950 border-amber-400'
-                : 'bg-kiosk-surface hover:bg-kiosk-card border-kiosk-border text-slate-300'
-            }`}
-          >
-            <LayoutGrid className="w-3.5 h-3.5" />
-            <span>{editMode ? 'סיום עריכת פריסה ✓' : 'ערוך פריסה (גרירה ושינוי גודל)'}</span>
-          </button>
-
-          {editMode && (
-            <>
-              <button
-                onClick={() => onSaveLayout(DEFAULT_WIDGETS)}
-                className="px-3 py-2 rounded-xl bg-kiosk-surface hover:bg-kiosk-card border border-kiosk-border text-xs text-slate-300 flex items-center gap-1"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>אפס פריסה</span>
-              </button>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {widgets.map((w) => (
-                  <button
-                    key={w.id}
-                    onClick={() => updateWidget(w.id, { visible: !w.visible })}
-                    className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1 ${
-                      w.visible
-                        ? 'bg-teal-500/15 border-teal-500/40 text-teal-200'
-                        : 'bg-kiosk-bg border-kiosk-border text-slate-500'
-                    }`}
-                  >
-                    {w.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-                    <span>{WIDGET_LABELS[w.id]}</span>
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-        </div>
-
-        {editMode && (
+    <div className="h-full overflow-y-auto p-3.5 space-y-3">
+      {/* Edit Layout Bar — shown ONLY while editing so normal view has zero wasted row */}
+      {editMode && (
+        <div
+          dir="rtl"
+          className="flex flex-wrap items-center justify-between gap-2 bg-kiosk-surface border border-amber-500/40 rounded-2xl px-3.5 py-2.5"
+        >
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              onClick={onExitEditMode}
+              className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-amber-500 text-slate-950 border border-amber-400 flex items-center gap-1.5"
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span>סיום עריכת פריסה ✓</span>
+            </button>
+            <button
+              onClick={() => onSaveLayout(DEFAULT_WIDGETS)}
+              className="px-3 py-1.5 rounded-xl bg-kiosk-card hover:bg-kiosk-cardHover border border-kiosk-border text-xs text-slate-300 flex items-center gap-1"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>אפס פריסה</span>
+            </button>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {widgets.map((w) => (
+                <button
+                  key={w.id}
+                  onClick={() => updateWidget(w.id, { visible: !w.visible })}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1 ${
+                    w.visible
+                      ? 'bg-teal-500/15 border-teal-500/40 text-teal-200'
+                      : 'bg-kiosk-bg border-kiosk-border text-slate-500'
+                  }`}
+                >
+                  {w.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                  <span>{WIDGET_LABELS[w.id]}</span>
+                </button>
+              ))}
+            </div>
+          </div>
           <span className="text-xs text-amber-300">
-            גרור ווידג׳ט כדי להחליף מיקום, או גרור את הפינה לשינוי גודל
+            גרור ווידג׳ט להחלפת מיקום או גרור קצוות/פינה לשינוי גודל
           </span>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Fine-Grained 24-Column x 48px-Row Dense Draggable & Resizable Widget Grid */}
       <div
