@@ -216,4 +216,5 @@ export interface KitchenTimer {
   remainingSeconds: number;
   running: boolean;
   finished: boolean;
+  finishedAt?: number;
 }

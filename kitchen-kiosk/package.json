@@ -1,6 +1,6 @@
 {
   "name": "kitchen-kiosk-dashboard",
-  "version": "1.2.6",
+  "version": "1.2.7",
   "private": true,
   "description": "Lightweight Kitchen & Home Automation Kiosk Dashboard tuned for Samsung Galaxy Tab A7 (Home Assistant + Instagram Reels Recipes + shopping-list-android Firestore sync)",
   "type": "module",

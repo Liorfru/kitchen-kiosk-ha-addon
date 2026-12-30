@@ -138,38 +138,46 @@ export const KitchenToolsView: React.FC<KitchenToolsViewProps> = ({
             ))}
           </div>
 
-          {/* Custom Timer Form */}
-          <form onSubmit={handleCreateCustom} className="flex flex-wrap gap-2.5">
-            <input
-              type="text"
-              value={customLabel}
-              onChange={(e) => setCustomLabel(e.target.value)}
-              placeholder="שם הטיימר (פסטה, תנור, בצק...)"
-              className="flex-1 min-w-[160px] bg-kiosk-bg border border-kiosk-border rounded-xl px-3.5 py-2.5 text-sm"
-            />
-            <div className="flex items-center gap-1.5">
+          {/* Custom Timer Form (Minutes on Left : Seconds on Right, full unclipped labels) */}
+          <form onSubmit={handleCreateCustom} className="flex flex-wrap items-end gap-3">
+            <div className="flex-1 min-w-[160px]">
+              <label className="block text-xs text-slate-400 mb-1">שם הטיימר</label>
               <input
-                type="number"
-                min={0}
-                max={300}
-                value={customMin}
-                onChange={(e) => setCustomMin(e.target.value)}
-                className="w-20 bg-kiosk-bg border border-kiosk-border rounded-xl px-3 py-2.5 text-sm text-center font-mono"
+                type="text"
+                value={customLabel}
+                onChange={(e) => setCustomLabel(e.target.value)}
+                placeholder="פסטה, תנור, בצק..."
+                className="w-full bg-kiosk-bg border border-kiosk-border rounded-xl px-3.5 py-2.5 text-sm"
               />
-              <span className="text-xs text-slate-400">דק׳</span>
-              <input
-                type="number"
-                min={0}
-                max={59}
-                value={customSec}
-                onChange={(e) => setCustomSec(e.target.value)}
-                className="w-20 bg-kiosk-bg border border-kiosk-border rounded-xl px-3 py-2.5 text-sm text-center font-mono"
-              />
-              <span className="text-xs text-slate-400">שנ׳</span>
+            </div>
+            <div dir="ltr" className="flex items-end gap-2 shrink-0">
+              <div className="flex flex-col items-center">
+                <label className="text-xs text-slate-400 mb-1 whitespace-nowrap">דקות</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={300}
+                  value={customMin}
+                  onChange={(e) => setCustomMin(e.target.value)}
+                  className="w-20 bg-kiosk-bg border border-kiosk-border rounded-xl px-2.5 py-2.5 text-base text-center font-mono font-bold"
+                />
+              </div>
+              <span className="pb-2.5 text-xl font-mono font-bold text-slate-400">:</span>
+              <div className="flex flex-col items-center">
+                <label className="text-xs text-slate-400 mb-1 whitespace-nowrap">שניות</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={59}
+                  value={customSec}
+                  onChange={(e) => setCustomSec(e.target.value)}
+                  className="w-20 bg-kiosk-bg border border-kiosk-border rounded-xl px-2.5 py-2.5 text-base text-center font-mono font-bold"
+                />
+              </div>
             </div>
             <button
               type="submit"
-              className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm flex items-center gap-1.5"
+              className="h-[46px] px-5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm flex items-center gap-1.5 shrink-0"
             >
               <Plus className="w-4 h-4" /> הפעל
             </button>

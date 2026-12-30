@@ -104,7 +104,7 @@ export function formatCountdown(totalSeconds: number): string {
 }
 
 /**
- * Pleasant multi-tone kitchen chime synthesized via Web Audio API (works offline on Android WebView).
+ * Pleasant single chime (kept for compatibility).
  */
 export function playKitchenChime() {
   try {
@@ -129,6 +129,95 @@ export function playKitchenChime() {
     setTimeout(() => ctx.close().catch(() => {}), 1500);
   } catch {
     // Ignore audio restrictions if user hasn't tapped yet
+  }
+}
+
+// Singleton continuous loud kitchen alarm (safe when multiple timers finish concurrently)
+let alarmCtx: AudioContext | null = null;
+let alarmIntervalId: number | null = null;
+
+function playLoudAlarmBurst() {
+  try {
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!alarmCtx || alarmCtx.state === 'closed') {
+      alarmCtx = new AudioCtx();
+    }
+    if (alarmCtx.state === 'suspended') {
+      alarmCtx.resume().catch(() => {});
+    }
+
+    const now = alarmCtx.currentTime;
+    // 4 loud, piercing classic digital kitchen timer beeps per burst
+    const beepTimes = [0, 0.16, 0.32, 0.48];
+    for (const offset of beepTimes) {
+      const start = now + offset;
+      const dur = 0.11;
+
+      const osc1 = alarmCtx.createOscillator();
+      const osc2 = alarmCtx.createOscillator();
+      const gain = alarmCtx.createGain();
+
+      osc1.type = 'square';
+      osc1.frequency.setValueAtTime(1760, start);
+      osc2.type = 'triangle';
+      osc2.frequency.setValueAtTime(2637, start);
+
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.45, start + 0.012);
+      gain.gain.setValueAtTime(0.45, start + dur - 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+
+      osc1.connect(gain);
+      osc2.connect(gain);
+      gain.connect(alarmCtx.destination);
+
+      osc1.start(start);
+      osc2.start(start);
+      osc1.stop(start + dur + 0.01);
+      osc2.stop(start + dur + 0.01);
+    }
+
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate([220, 100, 220, 100, 220]);
+    }
+  } catch {
+    // Ignore audio context restrictions
+  }
+}
+
+export function primeKitchenAlarmAudio() {
+  try {
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!alarmCtx || alarmCtx.state === 'closed') {
+      alarmCtx = new AudioCtx();
+    }
+    if (alarmCtx.state === 'suspended') {
+      alarmCtx.resume().catch(() => {});
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function startKitchenAlarm() {
+  if (alarmIntervalId !== null) return; // Already ringing — do not stack duplicate alarms
+  playLoudAlarmBurst();
+  alarmIntervalId = window.setInterval(playLoudAlarmBurst, 1150);
+}
+
+export function stopKitchenAlarm() {
+  if (alarmIntervalId !== null) {
+    clearInterval(alarmIntervalId);
+    alarmIntervalId = null;
+  }
+  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    navigator.vibrate(0);
+  }
+  if (alarmCtx) {
+    alarmCtx.close().catch(() => {});
+    alarmCtx = null;
   }
 }
 

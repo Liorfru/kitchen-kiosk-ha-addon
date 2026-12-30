@@ -34,7 +34,12 @@ import type {
 } from './types';
 import { api } from './lib/api';
 import { useShoppingList } from './lib/useShoppingList';
-import { formatCountdown, playKitchenChime } from './lib/kitchenUtils';
+import {
+  formatCountdown,
+  primeKitchenAlarmAudio,
+  startKitchenAlarm,
+  stopKitchenAlarm
+} from './lib/kitchenUtils';
 import { WeatherIcon } from './components/WeatherIcon';
 import { DEFAULT_WIDGETS, HomeOverview } from './components/HomeOverview';
 import { MusicPageView } from './components/MusicPageView';
@@ -44,6 +49,7 @@ import { RecipesView } from './components/RecipesView';
 import { KitchenToolsView } from './components/KitchenToolsView';
 import { CalendarNotesView } from './components/CalendarNotesView';
 import { ScreensaverOverlay } from './components/ScreensaverOverlay';
+import { TimerAlarmModal } from './components/TimerAlarmModal';
 import { SettingsView } from './components/SettingsView';
 
 export default function App() {
@@ -63,8 +69,13 @@ export default function App() {
   const [notes, setNotes] = useState<FamilyNote[]>([]);
   const [localEvents, setLocalEvents] = useState<LocalCalendarEvent[]>([]);
 
-  // Kitchen Multi-Timers
+  // Kitchen Multi-Timers & Concurrent Alarm / Music Pause-Resume state
   const [timers, setTimers] = useState<KitchenTimer[]>([]);
+  const [musicPausedForAlarm, setMusicPausedForAlarm] = useState(false);
+  const pausedSpeakersRef = useRef<string[]>([]);
+  const hadFinishedTimersRef = useRef<boolean>(false);
+  const haEntitiesRef = useRef<HaEntity[]>([]);
+  haEntitiesRef.current = haEntities;
 
   // Screensaver / Dim Mode, Fullscreen & Home Layout Edit Mode
   const [screensaverActive, setScreensaverActive] = useState(false);
@@ -166,24 +177,30 @@ export default function App() {
     return () => es.close();
   }, [loadRecipes, loadHaStates]);
 
-  // 1-second clock + cooking timer tick + screensaver idle check
+  // 1-second clock + cooking timer tick
   useEffect(() => {
     const id = setInterval(() => {
-      setNow(new Date());
+      const tickNow = Date.now();
+      setNow(new Date(tickNow));
 
       setTimers((prev) => {
         if (prev.length === 0) return prev;
-        let chime = false;
+        let anyJustFinished = false;
         const next = prev.map((t) => {
           if (!t.running || t.finished) return t;
           if (t.remainingSeconds <= 1) {
-            chime = true;
-            return { ...t, remainingSeconds: 0, running: false, finished: true };
+            anyJustFinished = true;
+            return {
+              ...t,
+              remainingSeconds: 0,
+              running: false,
+              finished: true,
+              finishedAt: tickNow
+            };
           }
           return { ...t, remainingSeconds: t.remainingSeconds - 1 };
         });
-        if (chime) {
-          playKitchenChime();
+        if (anyJustFinished) {
           setScreensaverActive(false);
         }
         return next;
@@ -241,8 +258,54 @@ export default function App() {
     []
   );
 
+  // Manage loud continuous alarm + auto-pause/auto-resume playing Google Speakers across concurrent timers
+  const finishedTimers = timers.filter((t) => t.finished);
+  const hasFinishedTimers = finishedTimers.length > 0;
+
+  useEffect(() => {
+    const wasFinished = hadFinishedTimersRef.current;
+    hadFinishedTimersRef.current = hasFinishedTimers;
+
+    if (hasFinishedTimers) {
+      startKitchenAlarm();
+      setScreensaverActive(false);
+
+      // Pause playing music ONLY on the 0 -> >=1 transition (never overwrite if a 2nd timer finishes while ringing!)
+      if (!wasFinished && pausedSpeakersRef.current.length === 0) {
+        const playingIds = haEntitiesRef.current
+          .filter((e) => e.entity_id.startsWith('media_player.') && e.state === 'playing')
+          .map((e) => e.entity_id);
+        if (playingIds.length > 0) {
+          pausedSpeakersRef.current = playingIds;
+          setMusicPausedForAlarm(true);
+          playingIds.forEach((entityId) => {
+            handleCallHa('media_player', 'media_pause', { entity_id: entityId });
+          });
+        }
+      }
+    } else {
+      stopKitchenAlarm();
+
+      // Resume previously playing speakers once ALL ringing timers have been dismissed/snoozed
+      if (wasFinished && pausedSpeakersRef.current.length > 0) {
+        const toResume = [...pausedSpeakersRef.current];
+        pausedSpeakersRef.current = [];
+        setMusicPausedForAlarm(false);
+        toResume.forEach((entityId) => {
+          handleCallHa('media_player', 'media_play', { entity_id: entityId });
+        });
+      }
+    }
+  }, [hasFinishedTimers, handleCallHa]);
+
+  // Clean up alarm on unmount
+  useEffect(() => {
+    return () => stopKitchenAlarm();
+  }, []);
+
   // Kitchen Timer helpers
   const addTimer = useCallback((label: string, seconds: number) => {
+    primeKitchenAlarmAudio();
     setTimers((prev) => [
       {
         id: `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -268,9 +331,10 @@ export default function App() {
         t.id === id
           ? {
               ...t,
-              totalSeconds: t.totalSeconds + 60,
+              totalSeconds: t.finished ? 60 : t.totalSeconds + 60,
               remainingSeconds: t.remainingSeconds + 60,
               finished: false,
+              finishedAt: undefined,
               running: true
             }
           : t
@@ -282,7 +346,13 @@ export default function App() {
     setTimers((prev) =>
       prev.map((t) =>
         t.id === id
-          ? { ...t, remainingSeconds: t.totalSeconds, running: false, finished: false }
+          ? {
+              ...t,
+              remainingSeconds: t.totalSeconds,
+              running: false,
+              finished: false,
+              finishedAt: undefined
+            }
           : t
       )
     );
@@ -290,6 +360,10 @@ export default function App() {
 
   const deleteTimer = useCallback((id: string) => {
     setTimers((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const dismissAllFinishedTimers = useCallback(() => {
+    setTimers((prev) => prev.filter((t) => !t.finished));
   }, []);
 
   const activeShoppingCount = shopping.items.filter((i) => i.status === 'ACTIVE').length;
@@ -726,6 +800,16 @@ export default function App() {
           }}
         />
       )}
+
+      {/* Global Loud Multi-Timer Alarm Popup (appears on EVERY screen) */}
+      <TimerAlarmModal
+        finishedTimers={finishedTimers}
+        nowMs={now.getTime()}
+        musicPausedForAlarm={musicPausedForAlarm}
+        onDismissOne={deleteTimer}
+        onSnoozeOne={addMinuteToTimer}
+        onDismissAll={dismissAllFinishedTimers}
+      />
     </div>
   );
 }
